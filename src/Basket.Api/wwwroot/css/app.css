@@ -1,0 +1,9 @@
+/* Първо за телефон; една точка на прекъсване при 768 px (т. 4.1.6, NFR-06). */
+* { box-sizing: border-box; }
+body { margin: 0; font-family: system-ui, sans-serif; }
+header, main, footer { padding: 0.75rem; }
+nav { display: flex; flex-wrap: wrap; gap: 0.75rem; }
+
+@media (min-width: 768px) {
+  main { max-width: 1100px; margin: 0 auto; }
+}

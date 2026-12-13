@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Basket.Api/Basket.Api.csproj" />
+    <Project Path="src/Basket.Domain/Basket.Domain.csproj" />
+    <Project Path="src/Basket.Infrastructure/Basket.Infrastructure.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Basket.Tests/Basket.Tests.csproj" />
+  </Folder>
+</Solution>

@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Данни и инфраструктура: PostgreSQL (EF Core, Npgsql), КЗП, Nominatim, Overpass, фоновият внос (т. 3.2). -->
+  <ItemGroup>
+    <ProjectReference Include="..\Basket.Domain\Basket.Domain.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.4" />
+    <PackageReference Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" Version="10.0.16" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.16">
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
+    <PackageReference Include="CsvHelper" Version="34.1.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Update="StaticData\**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,39 @@
+# Две услуги в обща вътрешна мрежа (т. 6, Фиг. 6). basket-db не е достъпна отвън.
+services:
+  basket-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: basket
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?попълнете .env}
+      POSTGRES_DB: basket
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U basket -d basket"]
+      interval: 5s
+      retries: 20
+
+  basket-app:
+    build: .
+    ports:
+      - "8080:8080"
+      - "8443:8443"
+    environment:
+      ConnectionStrings__Db: "Host=basket-db;Database=basket;Username=basket;Password=${POSTGRES_PASSWORD}"
+      Kzp__BaseUrl: "https://kolkostruva.bg/opendata_files/"
+      Import__StartTime: "00:30"
+      Import__Enabled: "true"
+      Nominatim__UserAgent: "OptimalnaKolichka/1.0"
+      Geocode__DefaultCity: "София"
+      TZ: "Europe/Sofia"
+      Https__CertPath: "/certs/laptop.pfx"
+      Https__CertPassword: "${Https__CertPassword:-}"
+      Admin__InitialPassword: "${Admin__InitialPassword:-}"
+    volumes:
+      - ./certs:/certs:ro
+    depends_on:
+      basket-db:
+        condition: service_healthy
+
+volumes:
+  pgdata:

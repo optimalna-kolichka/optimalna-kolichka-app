@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="bg">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#2e7d32">
+  <title>Оптимална количка</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <!-- Една страница с четири изгледа (т. 4.1.6): Кошница, Продукт, Моите списъци, Администрация (само Admin). -->
+  <header>
+    <h1>Оптимална количка</h1>
+    <nav>
+      <a href="#basket">Кошница</a>
+      <a href="#product">Продукт</a>
+      <a href="#lists">Моите списъци</a>
+      <a href="#admin" id="nav-admin" hidden>Администрация</a>
+    </nav>
+    <p id="stale-banner" hidden></p>
+  </header>
+  <main id="view"></main>
+  <footer>Карта: © сътрудниците на OpenStreetMap</footer>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

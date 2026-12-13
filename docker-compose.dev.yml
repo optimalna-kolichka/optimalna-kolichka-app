@@ -1,0 +1,6 @@
+# Само за разработка: отваря порт 5432, за да работи `dotnet run` срещу базата в Docker.
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d basket-db
+services:
+  basket-db:
+    ports:
+      - "5432:5432"

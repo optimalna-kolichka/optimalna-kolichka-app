@@ -1,0 +1,4 @@
+{
+  "dotnet.defaultSolution": "OptimalnaKolichka.slnx",
+  "files.exclude": { "**/bin": true, "**/obj": true }
+}

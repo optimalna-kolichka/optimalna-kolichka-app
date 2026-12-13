@@ -1,0 +1,84 @@
+using System.Threading.RateLimiting;
+using Basket.Infrastructure;
+using Basket.Infrastructure.Data;
+using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Mvc;
+
+var builder = WebApplication.CreateBuilder(args);
+
+// Kestrel (т. 6, Фиг. 6): HTTP :8080 и HTTPS :8443 със сертификата от mkcert, ако е зададен.
+builder.WebHost.ConfigureKestrel(k =>
+{
+    k.ListenAnyIP(8080);
+    var certPath = builder.Configuration["Https:CertPath"];
+    if (!string.IsNullOrEmpty(certPath) && File.Exists(certPath))
+        k.ListenAnyIP(8443, l => l.UseHttps(certPath, builder.Configuration["Https:CertPassword"]));
+});
+
+// CSRF токен при всяка промяна (т. 2.2, т. 7). Клиентът го чете от бисквитката XSRF-TOKEN.
+builder.Services.AddAntiforgery(o => o.HeaderName = "X-CSRF-TOKEN");
+builder.Services.AddControllersWithViews(o => o.Filters.Add(new AutoValidateAntiforgeryTokenAttribute()));
+
+// Грешките като ProblemDetails (RFC 7807) с поле errorCode, без стек-трейс (т. 4.2.2, т. 7).
+builder.Services.AddProblemDetails();
+builder.Services.AddInfrastructure(builder.Configuration);
+
+// ASP.NET Core Identity: cookie сесия, роли User и Admin (FR-26, т. 2.2).
+builder.Services
+    .AddIdentity<IdentityUser, IdentityRole>()
+    .AddEntityFrameworkStores<AppDbContext>();
+builder.Services.ConfigureApplicationCookie(o =>
+{
+    o.Cookie.HttpOnly = true;
+    o.Cookie.SecurePolicy = CookieSecurePolicy.Always;
+    o.Cookie.SameSite = SameSiteMode.Strict; // т. 6
+    // API-то връща 401/403, а не пренасочване към страница за вход.
+    o.Events.OnRedirectToLogin = ctx => { ctx.Response.StatusCode = 401; return Task.CompletedTask; };
+    o.Events.OnRedirectToAccessDenied = ctx => { ctx.Response.StatusCode = 403; return Task.CompletedTask; };
+});
+builder.Services.AddAuthorization(o => o.AddPolicy("Admin", p => p.RequireRole("Admin")));
+
+// Ограничения от Таблица 4, за всеки клиент поотделно: геокодиране до 10 заявки/мин, вход до 5 опита/мин (HTTP 429).
+builder.Services.AddRateLimiter(o =>
+{
+    o.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    o.AddPolicy("geocode", ctx => RateLimitPartition.GetFixedWindowLimiter(
+        ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(1) }));
+    o.AddPolicy("login", ctx => RateLimitPartition.GetFixedWindowLimiter(
+        ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 5, Window = TimeSpan.FromMinutes(1) }));
+});
+
+var app = builder.Build();
+
+if (!app.Environment.IsDevelopment())
+    app.UseExceptionHandler();
+app.UseStatusCodePages();
+
+app.UseDefaultFiles();
+app.UseStaticFiles();
+app.UseRateLimiter();
+app.UseAuthentication();
+app.UseAuthorization();
+
+// Издава CSRF токена за клиента (бисквитка, която JavaScript може да чете).
+app.Use(async (ctx, next) =>
+{
+    if (HttpMethods.IsGet(ctx.Request.Method))
+    {
+        var tokens = ctx.RequestServices.GetRequiredService<IAntiforgery>().GetAndStoreTokens(ctx);
+        ctx.Response.Cookies.Append("XSRF-TOKEN", tokens.RequestToken!,
+            new CookieOptions { HttpOnly = false, Secure = true, SameSite = SameSiteMode.Strict });
+    }
+    await next();
+});
+
+app.MapControllers();
+
+// При стартиране (т. 6): миграциите, началните данни и първият администратор (Admin__InitialPassword).
+
+app.Run();
+
+public partial class Program; // за WebApplicationFactory в интеграционните тестове
