@@ -73,9 +73,7 @@ docker compose up --build            # всичко в Docker на http://localh
 ## Правила за работа
 
 1. Всяка задача е Issue в GitHub Projects и посочва изискването, което изпълнява (т. 8.3).
-2. Никой не пише директно в `main`. Промяната е в отделен клон и минава през Pull Request с поне едно одобрение; GitHub Actions трябва да мине.
-3. Промяна в `Basket.Domain/Interfaces` или `Basket.Domain/Models` засяга и други модули, затова се съгласува в екипа преди PR.
-4. Промяна в схемата (`AppDbContext`) винаги идва с EF Core миграция.
+2. Промяна в схемата (`AppDbContext`) винаги идва с EF Core миграция.
 
 ## Къмити
 
