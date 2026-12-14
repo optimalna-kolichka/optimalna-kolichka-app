@@ -488,6 +488,21 @@ namespace Basket.Infrastructure.Data.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Basket.Infrastructure.Data.Entities.StoreImportDayEntity", b =>
+                {
+                    b.Property<int>("StoreId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateOnly>("Day")
+                        .HasColumnType("date");
+
+                    b.HasKey("StoreId", "Day");
+
+                    b.HasIndex("Day");
+
+                    b.ToTable("StoreImportDays", (string)null);
+                });
+
             modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityRole", b =>
                 {
                     b.Property<string>("Id")
@@ -802,6 +817,15 @@ namespace Basket.Infrastructure.Data.Migrations
                     b.HasOne("Basket.Infrastructure.Data.Entities.ChainEntity", null)
                         .WithMany()
                         .HasForeignKey("ChainId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Basket.Infrastructure.Data.Entities.StoreImportDayEntity", b =>
+                {
+                    b.HasOne("Basket.Infrastructure.Data.Entities.StoreEntity", null)
+                        .WithMany()
+                        .HasForeignKey("StoreId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

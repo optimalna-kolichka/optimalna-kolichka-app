@@ -1,0 +1,443 @@
+
+using Basket.Infrastructure.Data;
+using Basket.Infrastructure.Import;
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
+using Testcontainers.PostgreSql;
+
+namespace Basket.Tests.Import;
+
+public sealed class PriceImportStageIntegrationTests : IAsyncLifetime
+{
+    private readonly PostgreSqlContainer _postgres =
+        new PostgreSqlBuilder("postgres:16-alpine")
+            .WithDatabase("basket_import_tests")
+            .WithUsername("postgres")
+            .WithPassword("postgres")
+            .Build();
+
+    private string ConnectionString => _postgres.GetConnectionString();
+
+    public async Task InitializeAsync()
+    {
+        await _postgres.StartAsync();
+
+        await using var db = CreateDbContext();
+        await db.Database.MigrateAsync();
+    }
+
+    public async Task DisposeAsync()
+    {
+        await _postgres.DisposeAsync();
+    }
+
+    private AppDbContext CreateDbContext()
+    {
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseNpgsql(ConnectionString)
+            .Options;
+
+        return new AppDbContext(options);
+    }
+
+    private async Task<NpgsqlConnection> OpenConnectionAsync()
+    {
+        var connection = new NpgsqlConnection(ConnectionString);
+        await connection.OpenAsync();
+        return connection;
+    }
+
+    private static async Task<int> ExecuteScalarIntAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        string sql)
+    {
+        await using var command = new NpgsqlCommand(sql, connection, transaction);
+        return Convert.ToInt32(await command.ExecuteScalarAsync());
+    }
+
+    private static async Task<(int ChainId, int StoreId, int ProductId)>
+        SeedBaseDataAsync(
+            NpgsqlConnection connection,
+            NpgsqlTransaction transaction)
+    {
+        const string sql = """
+            INSERT INTO "Chains" ("Name", "IsTest")
+            VALUES ('Test Chain_123456789', FALSE)
+            RETURNING "Id";
+            """;
+
+        await using var chainCommand =
+            new NpgsqlCommand(sql, connection, transaction);
+
+        var chainId = Convert.ToInt32(
+            await chainCommand.ExecuteScalarAsync());
+
+        await using var storeCommand = new NpgsqlCommand(
+            """
+            INSERT INTO "Stores"
+            ("ChainId", "KzpObjectName", "Address", "Ekatte", "GeoStatus")
+            VALUES (@chain, 'Test Store', '', '12345', 0)
+            RETURNING "Id";
+            """,
+            connection,
+            transaction);
+
+        storeCommand.Parameters.AddWithValue("chain", chainId);
+
+        var storeId = Convert.ToInt32(
+            await storeCommand.ExecuteScalarAsync());
+
+        await using var productCommand = new NpgsqlCommand(
+            """
+            INSERT INTO "ChainProducts"
+            ("ChainId", "Code", "Name", "Category")
+            VALUES (@chain, '100', 'Test Product', 1)
+            RETURNING "Id";
+            """,
+            connection,
+            transaction);
+
+        productCommand.Parameters.AddWithValue("chain", chainId);
+
+        var productId = Convert.ToInt32(
+            await productCommand.ExecuteScalarAsync());
+
+        return (chainId, storeId, productId);
+    }
+
+    private static async Task CreateStageWithRowAsync(
+        PriceImportStage stage,
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        string chainName = "Test Chain_123456789",
+        string productCode = "100",
+        decimal retail = 10m)
+    {
+        await stage.CreateAsync(connection, transaction, CancellationToken.None);
+
+        await using var command = new NpgsqlCommand(
+            """
+            INSERT INTO "PriceImportStage"
+            (
+                "ChainName", "Ekatte", "StoreName",
+                "ProductName", "ProductCode", "Category",
+                "Retail", "Promo"
+            )
+            VALUES
+            (
+                @chain, '12345', 'Test Store',
+                'Test Product', @code, 1, @retail, NULL
+            );
+            """,
+            connection,
+            transaction);
+
+        command.Parameters.AddWithValue("chain", chainName);
+        command.Parameters.AddWithValue("code", productCode);
+        command.Parameters.AddWithValue("retail", retail);
+
+        await command.ExecuteNonQueryAsync();
+    }
+
+
+    [Fact]
+    public async Task Incomplete_import_does_not_modify_existing_prices()
+    {
+        await using var connection = await OpenConnectionAsync();
+
+        // 1. Kreiramo početne podatke i trajno ih čuvamo.
+        var seedTransaction = await connection.BeginTransactionAsync();
+
+        var ids = await SeedBaseDataAsync(connection, seedTransaction);
+
+        await using (var seedPrice = new NpgsqlCommand(
+            """
+        INSERT INTO "PriceIntervals"
+        ("StoreId", "ChainProductId", "FromDay", "ToDay", "Retail", "Promo")
+        VALUES (@store, @product, DATE '2026-12-13', NULL, 10, NULL);
+        """,
+            connection,
+            seedTransaction))
+        {
+            seedPrice.Parameters.AddWithValue("store", ids.StoreId);
+            seedPrice.Parameters.AddWithValue("product", ids.ProductId);
+            await seedPrice.ExecuteNonQueryAsync();
+        }
+
+        await using (var previousRun = new NpgsqlCommand(
+            """
+        INSERT INTO "ImportRuns"
+        ("Day", "Status", "Attempts", "Chains", "Stores",
+         "Rows", "Rejected", "StoresNoGeo", "Error")
+        VALUES (DATE '2026-12-13', 1, 0, 1, 1, 1, '{}'::jsonb, 1, NULL);
+        """,
+            connection,
+            seedTransaction))
+        {
+            await previousRun.ExecuteNonQueryAsync();
+        }
+
+        await seedTransaction.CommitAsync();
+
+        // 2. Започваме отделна транзакция за непълния импорт.
+        await using var importTransaction = await connection.BeginTransactionAsync();
+
+        var stage = new PriceImportStage();
+
+        await CreateStageWithRowAsync(
+            stage, connection, importTransaction,
+            "Test Chain_123456789", "100", 20m);
+
+        // Добавяме втори chain, за да симулираме непълен архив.
+        await using (var secondChain = new NpgsqlCommand(
+            """
+        INSERT INTO "PriceImportStage"
+        (
+            "ChainName", "Ekatte", "StoreName",
+            "ProductName", "ProductCode", "Category",
+            "Retail", "Promo"
+        )
+        VALUES
+        ('Second Chain_987654321', '12345', 'Another Store',
+         'Another Product', '200', 1, 5, NULL);
+        """,
+            connection,
+            importTransaction))
+        {
+            await secondChain.ExecuteNonQueryAsync();
+        }
+
+        var completeness = await stage.CheckCompletenessAsync(
+            new DateOnly(2026, 12, 14),
+            connection,
+            importTransaction,
+            CancellationToken.None);
+
+        Assert.False(completeness.IsComplete);
+
+        // 3. Отменяме непълния импорт.
+        await importTransaction.RollbackAsync();
+
+        // 4. Проверяваме, че първоначалната цена е останала 10.
+        await using var verifyConnection = await OpenConnectionAsync();
+
+        await using var verifyCommand = new NpgsqlCommand(
+            """
+        SELECT "Retail"
+        FROM "PriceIntervals"
+        WHERE "StoreId" = @store
+          AND "ChainProductId" = @product
+          AND "ToDay" IS NULL;
+        """,
+            verifyConnection);
+
+        verifyCommand.Parameters.AddWithValue("store", ids.StoreId);
+        verifyCommand.Parameters.AddWithValue("product", ids.ProductId);
+
+        var price = Convert.ToDecimal(
+            await verifyCommand.ExecuteScalarAsync());
+
+        Assert.Equal(10m, price);
+    }
+
+    [Fact]
+    public async Task Price_change_closes_old_interval_and_opens_new_interval()
+    {
+        await using var connection = await OpenConnectionAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+
+        var ids = await SeedBaseDataAsync(connection, transaction);
+
+        await using (var seedPrice = new NpgsqlCommand(
+            """
+            INSERT INTO "PriceIntervals"
+            ("StoreId", "ChainProductId", "FromDay", "ToDay", "Retail", "Promo")
+            VALUES (@store, @product, DATE '2026-12-13', NULL, 10, NULL);
+            """,
+            connection,
+            transaction))
+        {
+            seedPrice.Parameters.AddWithValue("store", ids.StoreId);
+            seedPrice.Parameters.AddWithValue("product", ids.ProductId);
+            await seedPrice.ExecuteNonQueryAsync();
+        }
+
+        var stage = new PriceImportStage();
+
+        await CreateStageWithRowAsync(
+            stage, connection, transaction,
+            retail: 12m);
+
+        await stage.MergePricesAsync(
+            new DateOnly(2026, 12, 14),
+            connection,
+            transaction,
+            CancellationToken.None);
+
+        await transaction.CommitAsync();
+
+        await using var verifyConnection = await OpenConnectionAsync();
+
+        await using var verifyCommand = new NpgsqlCommand(
+            """
+            SELECT "FromDay", "ToDay", "Retail"
+            FROM "PriceIntervals"
+            WHERE "StoreId" = @store
+              AND "ChainProductId" = @product
+            ORDER BY "FromDay";
+            """,
+            verifyConnection);
+
+        verifyCommand.Parameters.AddWithValue("store", ids.StoreId);
+        verifyCommand.Parameters.AddWithValue("product", ids.ProductId);
+
+        await using var reader = await verifyCommand.ExecuteReaderAsync();
+
+        Assert.True(await reader.ReadAsync());
+        Assert.Equal(new DateOnly(2026, 12, 13), reader.GetFieldValue<DateOnly>(0));
+        Assert.Equal(new DateOnly(2026, 12, 13), reader.GetFieldValue<DateOnly>(1));
+        Assert.Equal(10m, reader.GetDecimal(2));
+
+        Assert.True(await reader.ReadAsync());
+        Assert.Equal(new DateOnly(2026, 12, 14), reader.GetFieldValue<DateOnly>(0));
+        Assert.True(reader.IsDBNull(1));
+        Assert.Equal(12m, reader.GetDecimal(2));
+
+        Assert.False(await reader.ReadAsync());
+    }
+
+    [Fact]
+    public async Task Missing_product_in_complete_archive_closes_old_interval()
+    {
+        await using var connection = await OpenConnectionAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+
+        var ids = await SeedBaseDataAsync(connection, transaction);
+
+        int missingProductId;
+
+        await using (var productCommand = new NpgsqlCommand(
+            """
+            INSERT INTO "ChainProducts"
+            ("ChainId", "Code", "Name", "Category")
+            VALUES (@chain, '200', 'Missing Product', 1)
+            RETURNING "Id";
+            """,
+            connection,
+            transaction))
+        {
+            productCommand.Parameters.AddWithValue("chain", ids.ChainId);
+
+            missingProductId = Convert.ToInt32(
+                await productCommand.ExecuteScalarAsync());
+        }
+
+        await using (var seedPrices = new NpgsqlCommand(
+            """
+            INSERT INTO "PriceIntervals"
+            ("StoreId", "ChainProductId", "FromDay", "ToDay", "Retail", "Promo")
+            VALUES
+            (@store, @product, DATE '2026-12-13', NULL, 10, NULL),
+            (@store, @missing, DATE '2026-12-13', NULL, 15, NULL);
+            """,
+            connection,
+            transaction))
+        {
+            seedPrices.Parameters.AddWithValue("store", ids.StoreId);
+            seedPrices.Parameters.AddWithValue("product", ids.ProductId);
+            seedPrices.Parameters.AddWithValue("missing", missingProductId);
+            await seedPrices.ExecuteNonQueryAsync();
+        }
+
+        var stage = new PriceImportStage();
+
+        await CreateStageWithRowAsync(
+            stage, connection, transaction);
+
+        await stage.MergePricesAsync(
+            new DateOnly(2026, 12, 14),
+            connection,
+            transaction,
+            CancellationToken.None);
+
+        await transaction.CommitAsync();
+
+        await using var verifyConnection = await OpenConnectionAsync();
+
+        await using var verifyCommand = new NpgsqlCommand(
+            """
+            SELECT "ToDay"
+            FROM "PriceIntervals"
+            WHERE "StoreId" = @store
+              AND "ChainProductId" = @missing;
+            """,
+            verifyConnection);
+
+        verifyCommand.Parameters.AddWithValue("store", ids.StoreId);
+        verifyCommand.Parameters.AddWithValue("missing", missingProductId);
+
+        var toDay = await verifyCommand.ExecuteScalarAsync();
+
+        Assert.Equal(
+            new DateOnly(2026, 12, 13),
+            (DateOnly)toDay!);
+    }
+
+    [Fact]
+    public async Task Reimport_same_day_does_not_create_duplicate_intervals()
+    {
+        await using var connection = await OpenConnectionAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+
+        var ids = await SeedBaseDataAsync(connection, transaction);
+
+        await using (var seedPrices = new NpgsqlCommand(
+            """
+            INSERT INTO "PriceIntervals"
+            ("StoreId", "ChainProductId", "FromDay", "ToDay", "Retail", "Promo")
+            VALUES
+            (@store, @product, DATE '2026-12-13', DATE '2026-12-13', 10, NULL),
+            (@store, @product, DATE '2026-12-14', NULL, 12, NULL);
+            """,
+            connection,
+            transaction))
+        {
+            seedPrices.Parameters.AddWithValue("store", ids.StoreId);
+            seedPrices.Parameters.AddWithValue("product", ids.ProductId);
+            await seedPrices.ExecuteNonQueryAsync();
+        }
+
+        var stage = new PriceImportStage();
+        var day = new DateOnly(2026, 12, 14);
+
+        await stage.PrepareReimportDayAsync(
+            day, connection, transaction, CancellationToken.None);
+
+        await CreateStageWithRowAsync(
+            stage, connection, transaction, retail: 12m);
+
+        await stage.MergePricesAsync(
+            day, connection, transaction, CancellationToken.None);
+
+        await transaction.CommitAsync();
+
+        await using var verifyConnection = await OpenConnectionAsync();
+
+        await using var verifyCommand = new NpgsqlCommand(
+            """
+            SELECT COUNT(*)::integer
+            FROM "PriceIntervals"
+            WHERE "StoreId" = @store
+              AND "ChainProductId" = @product
+              AND "FromDay" = DATE '2026-12-14';
+            """,
+            verifyConnection);
+
+        verifyCommand.Parameters.AddWithValue("store", ids.StoreId);
+        verifyCommand.Parameters.AddWithValue("product", ids.ProductId);
+
+        var count = Convert.ToInt32(await verifyCommand.ExecuteScalarAsync());
+        Assert.Equal(1, count);
+    }
+}
