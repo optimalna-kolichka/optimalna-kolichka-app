@@ -109,7 +109,10 @@ public sealed class KzpCsvParser
 
         foreach (var separator in new[] { ',', ';' })
         {
-            var columns = header.Split(separator);
+            var columns = header
+                .Split(separator)
+                .Select(column => column.Trim().Trim('"'))
+                .ToArray();
 
             if (columns.SequenceEqual(ExpectedHeaders))
                 return separator;

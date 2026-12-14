@@ -131,7 +131,10 @@ public sealed class PriceImporter : IPriceImporter
                 day, connection, transaction, ct);
 
             summaries = await CopyToStageAsync(
-                archiveBytes, connection, transaction, ct);
+    archiveBytes, connection, transaction, ct);
+
+            await _stage.CreateIndexesAsync(
+                connection, transaction, ct);
 
             var duplicateCount = await RejectDuplicatesAsync(
                 connection, transaction, ct);
@@ -192,7 +195,20 @@ public sealed class PriceImporter : IPriceImporter
                 day, connection, transaction, ct);
 
             await _stage.MergeEntitiesAsync(
-                connection, transaction, ct);
+     connection, transaction, ct);
+
+            await using (var analyzeCommand = new NpgsqlCommand(
+                """
+    ANALYZE "Chains";
+    ANALYZE "Stores";
+    ANALYZE "ChainProducts";
+    ANALYZE "PriceIntervals";
+    """,
+                connection,
+                transaction))
+            {
+                await analyzeCommand.ExecuteNonQueryAsync(ct);
+            }
 
             await _stage.MergePricesAsync(
                 day, connection, transaction, ct);

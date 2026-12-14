@@ -14,6 +14,36 @@ public sealed record ImportCompleteness(
 
 public sealed class PriceImportStage
 {
+
+    public async Task CreateIndexesAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        CancellationToken ct)
+    {
+        const string sql = """
+        CREATE INDEX "IX_PriceImportStage_ChainStoreProduct"
+        ON "PriceImportStage"
+        (
+            (RIGHT("ChainName", 9)),
+            "Ekatte",
+            "StoreName",
+            "ProductCode"
+        );
+
+        CREATE INDEX "IX_PriceImportStage_ChainProduct"
+        ON "PriceImportStage"
+        (
+            (RIGHT("ChainName", 9)),
+            "ProductCode"
+        );
+
+        ANALYZE "PriceImportStage";
+        """;
+
+        await using var command = new NpgsqlCommand(sql, connection, transaction);
+        await command.ExecuteNonQueryAsync(ct);
+    }
+
     public async Task CreateAsync(
         NpgsqlConnection connection,
         NpgsqlTransaction transaction,
@@ -241,12 +271,30 @@ public sealed class PriceImportStage
         await command.ExecuteNonQueryAsync(ct);
     }
 
+
     public async Task MergeEntitiesAsync(
         NpgsqlConnection connection,
         NpgsqlTransaction transaction,
         CancellationToken ct)
     {
-        const string sql = """
+        async Task ExecuteStepAsync(string name, string sql)
+        {
+            var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+            Console.WriteLine($"[IMPORT] Starting: {name}");
+
+            await using var command = new NpgsqlCommand(sql, connection, transaction)
+            {
+                CommandTimeout = 180
+            };
+
+            var affected = await command.ExecuteNonQueryAsync(ct);
+            stopwatch.Stop();
+
+            Console.WriteLine(
+                $"[IMPORT] Finished: {name}; affected={affected}; elapsed={stopwatch.Elapsed}");
+        }
+
+        const string mergeChainsSql = """
             INSERT INTO "Chains" ("Name", "IsTest")
             SELECT DISTINCT s."ChainName", FALSE
             FROM "PriceImportStage" s
@@ -255,7 +303,11 @@ public sealed class PriceImportStage
                 SELECT 1 FROM "Chains" c
                 WHERE RIGHT(c."Name", 9) = RIGHT(s."ChainName", 9)
             );
+            """;
 
+        await ExecuteStepAsync("Merge chains", mergeChainsSql);
+
+        const string mergeStoresSql = """
             INSERT INTO "Stores"
             ("ChainId", "KzpObjectName", "Address", "Ekatte", "GeoStatus")
             SELECT DISTINCT c."Id", s."StoreName", '', s."Ekatte", 0
@@ -269,41 +321,64 @@ public sealed class PriceImportStage
                   AND st."Ekatte" = s."Ekatte"
                   AND st."KzpObjectName" = s."StoreName"
             );
+            """;
 
+        await ExecuteStepAsync("Merge stores", mergeStoresSql);
+
+        const string mergeChainProductsSql = """
             INSERT INTO "ChainProducts"
             ("ChainId", "Code", "Name", "Category")
-            SELECT DISTINCT c."Id", s."ProductCode", s."ProductName", s."Category"
-            FROM "PriceImportStage" s
-            JOIN "Chains" c
-              ON RIGHT(c."Name", 9) = RIGHT(s."ChainName", 9)
-            WHERE NOT EXISTS
-            (
-                SELECT 1 FROM "ChainProducts" p
-                WHERE p."ChainId" = c."Id"
-                  AND p."Code" = s."ProductCode"
-            );
-
-            UPDATE "ChainProducts" p
-            SET "Name" = s."ProductName",
-                "Category" = s."Category"
+            SELECT source."ChainId",
+                   source."ProductCode",
+                   source."ProductName",
+                   source."Category"
             FROM
             (
-                SELECT DISTINCT
-                    c."Id" AS "ChainId",
-                    s."ProductCode",
-                    s."ProductName",
-                    s."Category"
+                SELECT DISTINCT ON (c."Id", s."ProductCode")
+                       c."Id" AS "ChainId",
+                       s."ProductCode",
+                       s."ProductName",
+                       s."Category"
                 FROM "PriceImportStage" s
                 JOIN "Chains" c
                   ON RIGHT(c."Name", 9) = RIGHT(s."ChainName", 9)
-            ) s
-            WHERE p."ChainId" = s."ChainId"
-              AND p."Code" = s."ProductCode";
+                ORDER BY c."Id", s."ProductCode",
+                         s."ProductName", s."Category"
+            ) source
+            WHERE NOT EXISTS
+            (
+                SELECT 1 FROM "ChainProducts" p
+                WHERE p."ChainId" = source."ChainId"
+                  AND p."Code" = source."ProductCode"
+            );
             """;
 
-        await using var command = new NpgsqlCommand(sql, connection, transaction);
-        await command.ExecuteNonQueryAsync(ct);
+        await ExecuteStepAsync("Merge chain products", mergeChainProductsSql);
+
+        const string updateChainProductsSql = """
+            UPDATE "ChainProducts" p
+            SET "Name" = source."ProductName",
+                "Category" = source."Category"
+            FROM
+            (
+                SELECT DISTINCT ON (c."Id", s."ProductCode")
+                       c."Id" AS "ChainId",
+                       s."ProductCode",
+                       s."ProductName",
+                       s."Category"
+                FROM "PriceImportStage" s
+                JOIN "Chains" c
+                  ON RIGHT(c."Name", 9) = RIGHT(s."ChainName", 9)
+                ORDER BY c."Id", s."ProductCode",
+                         s."ProductName", s."Category"
+            ) source
+            WHERE p."ChainId" = source."ChainId"
+              AND p."Code" = source."ProductCode";
+            """;
+
+        await ExecuteStepAsync("Update chain products", updateChainProductsSql);
     }
+
 
     public async Task MergePricesAsync(
         DateOnly day,
@@ -311,91 +386,164 @@ public sealed class PriceImportStage
         NpgsqlTransaction transaction,
         CancellationToken ct)
     {
-        const string sql = """
-            -- Close intervals where the price changed.
-            UPDATE "PriceIntervals" price
-            SET "ToDay" = @previousDay
-            FROM "PriceImportStage" stage
-            JOIN "Chains" chain
-              ON RIGHT(chain."Name", 9) = RIGHT(stage."ChainName", 9)
-            JOIN "Stores" store
-              ON store."ChainId" = chain."Id"
-             AND store."Ekatte" = stage."Ekatte"
-             AND store."KzpObjectName" = stage."StoreName"
-            JOIN "ChainProducts" product
-              ON product."ChainId" = chain."Id"
-             AND product."Code" = stage."ProductCode"
-            WHERE price."StoreId" = store."Id"
-              AND price."ChainProductId" = product."Id"
-              AND price."ToDay" IS NULL
-              AND price."FromDay" < @day
-              AND
-              (
-                  price."Retail" <> stage."Retail"
-                  OR price."Promo" IS DISTINCT FROM stage."Promo"
-              );
+        var previousDay = day.AddDays(-1);
 
-            -- Close intervals for products/stores/chains absent from
-            -- this complete daily archive.
-            UPDATE "PriceIntervals" price
-            SET "ToDay" = @previousDay
-            WHERE price."ToDay" IS NULL
-              AND price."FromDay" < @day
-              AND NOT EXISTS
-              (
-                  SELECT 1
-                  FROM "Stores" store
-                  JOIN "Chains" chain
-                    ON chain."Id" = store."ChainId"
-                  JOIN "ChainProducts" product
-                    ON product."ChainId" = chain."Id"
-                  JOIN "PriceImportStage" stage
-                    ON RIGHT(stage."ChainName", 9) = RIGHT(chain."Name", 9)
-                   AND stage."Ekatte" = store."Ekatte"
-                   AND stage."StoreName" = store."KzpObjectName"
-                   AND stage."ProductCode" = product."Code"
-                  WHERE store."Id" = price."StoreId"
-                    AND product."Id" = price."ChainProductId"
-              );
+        async Task ExecuteStepAsync(string name, string sql)
+        {
+            var stopwatch = System.Diagnostics.Stopwatch.StartNew();
 
-            -- Insert new intervals for new products or changed prices.
-            INSERT INTO "PriceIntervals"
-            ("StoreId", "ChainProductId", "FromDay", "ToDay", "Retail", "Promo")
-            SELECT
-                store."Id",
-                product."Id",
-                @day,
-                NULL,
-                stage."Retail",
-                stage."Promo"
-            FROM "PriceImportStage" stage
-            JOIN "Chains" chain
-              ON RIGHT(chain."Name", 9) = RIGHT(stage."ChainName", 9)
-            JOIN "Stores" store
-              ON store."ChainId" = chain."Id"
-             AND store."Ekatte" = stage."Ekatte"
-             AND store."KzpObjectName" = stage."StoreName"
-            JOIN "ChainProducts" product
-              ON product."ChainId" = chain."Id"
-             AND product."Code" = stage."ProductCode"
-            WHERE NOT EXISTS
-            (
-                SELECT 1
-                FROM "PriceIntervals" existing
-                WHERE existing."StoreId" = store."Id"
-                  AND existing."ChainProductId" = product."Id"
-                  AND existing."ToDay" IS NULL
-            );
-            """;
+            Console.WriteLine($"[IMPORT] Starting: {name}");
 
-        await using var command = new NpgsqlCommand(sql, connection, transaction);
-        command.Parameters.AddWithValue(
-            "day", NpgsqlDbType.Date, day.ToDateTime(TimeOnly.MinValue));
-        command.Parameters.AddWithValue(
-            "previousDay", NpgsqlDbType.Date,
-            day.AddDays(-1).ToDateTime(TimeOnly.MinValue));
+            if (name == "Insert new price intervals")
+            {
+                await using (var plannerCommand = new NpgsqlCommand(
+                    "SET LOCAL enable_nestloop = off;",
+                    connection,
+                    transaction))
+                {
+                    await plannerCommand.ExecuteNonQueryAsync(ct);
+                }
 
-        await command.ExecuteNonQueryAsync(ct);
+                await using var countCommand = new NpgsqlCommand(
+                    """SELECT COUNT(*) FROM pg_temp."PriceImportStage" """,
+                    connection,
+                    transaction);
+
+                var stageCount = await countCommand.ExecuteScalarAsync(ct);
+                Console.WriteLine($"[IMPORT] Stage rows: {stageCount}");
+
+                Console.WriteLine("[IMPORT] Query execution plan:");
+
+                await using var explainCommand = new NpgsqlCommand(
+                    $"EXPLAIN (VERBOSE, COSTS, SETTINGS) {sql}",
+                    connection,
+                    transaction)
+                {
+                    CommandTimeout = 30
+                };
+
+                explainCommand.Parameters.AddWithValue(
+                    "day",
+                    NpgsqlDbType.Date,
+                    day.ToDateTime(TimeOnly.MinValue));
+
+                explainCommand.Parameters.AddWithValue(
+                    "previousDay",
+                    NpgsqlDbType.Date,
+                    previousDay.ToDateTime(TimeOnly.MinValue));
+
+                await using var reader = await explainCommand.ExecuteReaderAsync(ct);
+
+                while (await reader.ReadAsync(ct))
+                {
+                    Console.WriteLine(reader.GetString(0));
+                }
+            }
+
+            await using var command = new NpgsqlCommand(
+                sql, connection, transaction)
+            {
+                CommandTimeout = 180
+            };
+
+            command.Parameters.AddWithValue(
+                "day", NpgsqlDbType.Date, day.ToDateTime(TimeOnly.MinValue));
+
+            command.Parameters.AddWithValue(
+                "previousDay", NpgsqlDbType.Date,
+                previousDay.ToDateTime(TimeOnly.MinValue));
+
+            var affected = await command.ExecuteNonQueryAsync(ct);
+
+            stopwatch.Stop();
+
+            Console.WriteLine(
+                $"[IMPORT] Finished: {name}; affected={affected}; " +
+                $"elapsed={stopwatch.Elapsed}");
+        }
+
+        const string closeChangedSql = """
+    UPDATE "PriceIntervals" price
+    SET "ToDay" = @previousDay
+    FROM "PriceImportStage" stage
+    JOIN "Chains" chain
+      ON RIGHT(chain."Name", 9) = RIGHT(stage."ChainName", 9)
+    JOIN "Stores" store
+      ON store."ChainId" = chain."Id"
+     AND store."Ekatte" = stage."Ekatte"
+     AND store."KzpObjectName" = stage."StoreName"
+    JOIN "ChainProducts" product
+      ON product."ChainId" = chain."Id"
+     AND product."Code" = stage."ProductCode"
+    WHERE price."StoreId" = store."Id"
+      AND price."ChainProductId" = product."Id"
+      AND price."ToDay" IS NULL
+      AND price."FromDay" < @day
+      AND
+      (
+          price."Retail" <> stage."Retail"
+          OR price."Promo" IS DISTINCT FROM stage."Promo"
+      );
+    """;
+
+        await ExecuteStepAsync("Close changed prices", closeChangedSql);
+
+        const string closeMissingSql = """
+    UPDATE "PriceIntervals" price
+    SET "ToDay" = @previousDay
+    WHERE price."ToDay" IS NULL
+      AND price."FromDay" < @day
+      AND NOT EXISTS
+      (
+          SELECT 1
+          FROM "Stores" store
+          JOIN "Chains" chain
+            ON chain."Id" = store."ChainId"
+          JOIN "ChainProducts" product
+            ON product."ChainId" = chain."Id"
+          JOIN "PriceImportStage" stage
+            ON RIGHT(stage."ChainName", 9) = RIGHT(chain."Name", 9)
+           AND stage."Ekatte" = store."Ekatte"
+           AND stage."StoreName" = store."KzpObjectName"
+           AND stage."ProductCode" = product."Code"
+          WHERE store."Id" = price."StoreId"
+            AND product."Id" = price."ChainProductId"
+      );
+    """;
+
+        await ExecuteStepAsync("Close missing prices", closeMissingSql);
+
+        const string insertNewSql = """
+    INSERT INTO "PriceIntervals"
+    ("StoreId", "ChainProductId", "FromDay", "ToDay", "Retail", "Promo")
+    SELECT
+        store."Id",
+        product."Id",
+        @day,
+        NULL,
+        stage."Retail",
+        stage."Promo"
+    FROM "PriceImportStage" stage
+    JOIN "Chains" chain
+      ON RIGHT(chain."Name", 9) = RIGHT(stage."ChainName", 9)
+    JOIN "Stores" store
+      ON store."ChainId" = chain."Id"
+     AND store."Ekatte" = stage."Ekatte"
+     AND store."KzpObjectName" = stage."StoreName"
+    JOIN "ChainProducts" product
+      ON product."ChainId" = chain."Id"
+     AND product."Code" = stage."ProductCode"
+    WHERE NOT EXISTS
+    (
+        SELECT 1
+        FROM "PriceIntervals" existing
+        WHERE existing."StoreId" = store."Id"
+          AND existing."ChainProductId" = product."Id"
+          AND existing."ToDay" IS NULL
+    );
+    """;
+
+        await ExecuteStepAsync("Insert new price intervals", insertNewSql);
     }
 
     public async Task<ImportResult> RecordDailyImportAsync(
