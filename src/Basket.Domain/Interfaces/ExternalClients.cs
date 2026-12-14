@@ -4,8 +4,12 @@ namespace Basket.Domain.Interfaces;
 // Методите се добавят заедно с модула, който ползва клиента.
 
 /// <summary>Архивите на КЗП: GET {Kzp:BaseUrl}{yyyy-MM-dd}.zip, таймаут 120 s.</summary>
-public interface IKzpOpenDataClient { }
-
+public interface IKzpOpenDataClient
+{
+    Task<byte[]> DownloadArchiveAsync(
+        DateOnly day,
+        CancellationToken ct);
+}
 /// <summary>OSM Nominatim: до 1 заявка/с, задължителен User-Agent, приоритетна и фонова опашка.</summary>
 public interface INominatimClient { }
 

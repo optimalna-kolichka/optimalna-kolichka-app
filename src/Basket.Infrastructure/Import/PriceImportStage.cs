@@ -1,0 +1,512 @@
+
+using System.Text.Json;
+using Basket.Domain.Models;
+using Npgsql;
+using NpgsqlTypes;
+
+namespace Basket.Infrastructure.Import;
+
+public sealed record ImportCompleteness(
+    int Chains,
+    int Stores,
+    int StoresNoGeo,
+    bool IsComplete);
+
+public sealed class PriceImportStage
+{
+    public async Task CreateAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        CancellationToken ct)
+    {
+        const string sql = """
+            CREATE TEMP TABLE "PriceImportStage"
+            (
+                "ChainName" text NOT NULL,
+                "Ekatte" char(5) NOT NULL,
+                "StoreName" text NOT NULL,
+                "ProductName" text NOT NULL,
+                "ProductCode" text NOT NULL,
+                "Category" smallint NOT NULL,
+                "Retail" numeric(10,2) NOT NULL,
+                "Promo" numeric(10,2)
+            ) ON COMMIT DROP;
+            """;
+
+        await using var command = new NpgsqlCommand(sql, connection, transaction);
+        await command.ExecuteNonQueryAsync(ct);
+    }
+
+    public void Write(
+        NpgsqlBinaryImporter importer,
+        string chainName,
+        KzpCsvRow row,
+        decimal retail,
+        decimal? promo)
+    {
+        importer.StartRow();
+        importer.Write(chainName, NpgsqlDbType.Text);
+        importer.Write(row.Ekatte, NpgsqlDbType.Char);
+        importer.Write(row.StoreName, NpgsqlDbType.Text);
+        importer.Write(row.ProductName, NpgsqlDbType.Text);
+        importer.Write(row.ProductCode, NpgsqlDbType.Text);
+        importer.Write(short.Parse(row.Category), NpgsqlDbType.Smallint);
+        importer.Write(retail, NpgsqlDbType.Numeric);
+
+        if (promo.HasValue)
+            importer.Write(promo.Value, NpgsqlDbType.Numeric);
+        else
+            importer.WriteNull();
+    }
+
+    public async Task ValidateImportDayAsync(
+        DateOnly day,
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        CancellationToken ct)
+    {
+        const string sql = """
+            SELECT EXISTS
+            (
+                SELECT 1
+                FROM "ChainImportDays"
+                WHERE "Day" > @day
+            );
+            """;
+
+        await using var command = new NpgsqlCommand(sql, connection, transaction);
+        command.Parameters.AddWithValue(
+            "day", NpgsqlDbType.Date, day.ToDateTime(TimeOnly.MinValue));
+
+        if ((bool)(await command.ExecuteScalarAsync(ct))!)
+        {
+            throw new InvalidOperationException(
+                $"Cannot import {day}: a newer import day already exists.");
+        }
+    }
+
+    public async Task<ImportCompleteness> CheckCompletenessAsync(
+        DateOnly day,
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        CancellationToken ct)
+    {
+        const string sql = """
+            SELECT
+                (SELECT COUNT(DISTINCT RIGHT("ChainName", 9))::integer
+                 FROM "PriceImportStage"),
+
+                (SELECT COUNT(*)::integer
+                 FROM
+                 (
+                     SELECT DISTINCT
+                         "ChainName", "Ekatte", "StoreName"
+                     FROM "PriceImportStage"
+                 ) stores),
+
+                (SELECT COUNT(DISTINCT store."Id")::integer
+                 FROM "PriceImportStage" stage
+                 JOIN "Chains" chain
+                   ON RIGHT(chain."Name", 9) = RIGHT(stage."ChainName", 9)
+                 JOIN "Stores" store
+                   ON store."ChainId" = chain."Id"
+                  AND store."Ekatte" = stage."Ekatte"
+                  AND store."KzpObjectName" = stage."StoreName"
+                 WHERE store."GeoStatus" = 0),
+
+                (SELECT COUNT(*)::integer
+                 FROM "ImportRuns"
+                 WHERE "Day" = @previousDay),
+
+                (SELECT "Chains"
+                 FROM "ImportRuns"
+                 WHERE "Day" = @previousDay),
+
+                (SELECT "Stores"
+                 FROM "ImportRuns"
+                 WHERE "Day" = @previousDay);
+            """;
+
+        await using var command = new NpgsqlCommand(sql, connection, transaction);
+        command.Parameters.AddWithValue(
+            "previousDay",
+            NpgsqlDbType.Date,
+            day.AddDays(-1).ToDateTime(TimeOnly.MinValue));
+
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        await reader.ReadAsync(ct);
+
+        var chains = reader.GetInt32(0);
+        var stores = reader.GetInt32(1);
+        var storesNoGeo = reader.GetInt32(2);
+        var previousRunExists = reader.GetInt32(3);
+
+        var previousChains = reader.IsDBNull(4)
+            ? 0
+            : reader.GetInt32(4);
+
+        var previousStores = reader.IsDBNull(5)
+            ? 0
+            : reader.GetInt32(5);
+
+        var isComplete = previousRunExists == 0 ||
+                         (chains == previousChains &&
+                          stores == previousStores);
+
+        return new ImportCompleteness(
+            chains, stores, storesNoGeo, isComplete);
+    }
+
+    public async Task RecordIncompleteImportAsync(
+        DateOnly day,
+        int rows,
+        IReadOnlyDictionary<string, int> rejected,
+        ImportCompleteness completeness,
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        CancellationToken ct)
+    {
+        const string sql = """
+            INSERT INTO "ImportRuns"
+            (
+                "Day", "Status", "Attempts", "Chains", "Stores",
+                "Rows", "Rejected", "StoresNoGeo", "Error"
+            )
+            VALUES
+            (
+                @day, @status, 0, @chains, @stores,
+                @rows, @rejected, @storesNoGeo, @error
+            )
+            ON CONFLICT ("Day") DO UPDATE SET
+                "Status" = EXCLUDED."Status",
+                "Chains" = EXCLUDED."Chains",
+                "Stores" = EXCLUDED."Stores",
+                "Rows" = EXCLUDED."Rows",
+                "Rejected" = EXCLUDED."Rejected",
+                "StoresNoGeo" = EXCLUDED."StoresNoGeo",
+                "Error" = EXCLUDED."Error";
+            """;
+
+        await using var command = new NpgsqlCommand(sql, connection, transaction);
+
+        command.Parameters.AddWithValue(
+            "day", NpgsqlDbType.Date, day.ToDateTime(TimeOnly.MinValue));
+        command.Parameters.AddWithValue(
+            "status", NpgsqlDbType.Smallint, (short)ImportStatus.Incomplete);
+        command.Parameters.AddWithValue("chains", completeness.Chains);
+        command.Parameters.AddWithValue("stores", completeness.Stores);
+        command.Parameters.AddWithValue("rows", rows);
+        command.Parameters.AddWithValue(
+            "rejected", NpgsqlDbType.Jsonb, JsonSerializer.Serialize(rejected));
+        command.Parameters.AddWithValue(
+            "storesNoGeo", completeness.StoresNoGeo);
+        command.Parameters.AddWithValue(
+            "error",
+            $"Chain/store counts differ from the previous calendar day. " +
+            $"Received: {completeness.Chains} chains, {completeness.Stores} stores.");
+
+        await command.ExecuteNonQueryAsync(ct);
+    }
+
+    public async Task PrepareReimportDayAsync(
+        DateOnly day,
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        CancellationToken ct)
+    {
+        const string sql = """
+            DELETE FROM "PriceIntervals"
+            WHERE "FromDay" = @day;
+
+            UPDATE "PriceIntervals" AS p
+            SET "ToDay" = NULL
+            WHERE p."ToDay" = @previousDay
+              AND NOT EXISTS
+              (
+                  SELECT 1
+                  FROM "PriceIntervals" newer
+                  WHERE newer."StoreId" = p."StoreId"
+                    AND newer."ChainProductId" = p."ChainProductId"
+                    AND newer."FromDay" > @day
+              );
+            """;
+
+        await using var command = new NpgsqlCommand(sql, connection, transaction);
+        command.Parameters.AddWithValue(
+            "day", NpgsqlDbType.Date, day.ToDateTime(TimeOnly.MinValue));
+        command.Parameters.AddWithValue(
+            "previousDay", NpgsqlDbType.Date,
+            day.AddDays(-1).ToDateTime(TimeOnly.MinValue));
+
+        await command.ExecuteNonQueryAsync(ct);
+    }
+
+    public async Task MergeEntitiesAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        CancellationToken ct)
+    {
+        const string sql = """
+            INSERT INTO "Chains" ("Name", "IsTest")
+            SELECT DISTINCT s."ChainName", FALSE
+            FROM "PriceImportStage" s
+            WHERE NOT EXISTS
+            (
+                SELECT 1 FROM "Chains" c
+                WHERE RIGHT(c."Name", 9) = RIGHT(s."ChainName", 9)
+            );
+
+            INSERT INTO "Stores"
+            ("ChainId", "KzpObjectName", "Address", "Ekatte", "GeoStatus")
+            SELECT DISTINCT c."Id", s."StoreName", '', s."Ekatte", 0
+            FROM "PriceImportStage" s
+            JOIN "Chains" c
+              ON RIGHT(c."Name", 9) = RIGHT(s."ChainName", 9)
+            WHERE NOT EXISTS
+            (
+                SELECT 1 FROM "Stores" st
+                WHERE st."ChainId" = c."Id"
+                  AND st."Ekatte" = s."Ekatte"
+                  AND st."KzpObjectName" = s."StoreName"
+            );
+
+            INSERT INTO "ChainProducts"
+            ("ChainId", "Code", "Name", "Category")
+            SELECT DISTINCT c."Id", s."ProductCode", s."ProductName", s."Category"
+            FROM "PriceImportStage" s
+            JOIN "Chains" c
+              ON RIGHT(c."Name", 9) = RIGHT(s."ChainName", 9)
+            WHERE NOT EXISTS
+            (
+                SELECT 1 FROM "ChainProducts" p
+                WHERE p."ChainId" = c."Id"
+                  AND p."Code" = s."ProductCode"
+            );
+
+            UPDATE "ChainProducts" p
+            SET "Name" = s."ProductName",
+                "Category" = s."Category"
+            FROM
+            (
+                SELECT DISTINCT
+                    c."Id" AS "ChainId",
+                    s."ProductCode",
+                    s."ProductName",
+                    s."Category"
+                FROM "PriceImportStage" s
+                JOIN "Chains" c
+                  ON RIGHT(c."Name", 9) = RIGHT(s."ChainName", 9)
+            ) s
+            WHERE p."ChainId" = s."ChainId"
+              AND p."Code" = s."ProductCode";
+            """;
+
+        await using var command = new NpgsqlCommand(sql, connection, transaction);
+        await command.ExecuteNonQueryAsync(ct);
+    }
+
+    public async Task MergePricesAsync(
+        DateOnly day,
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        CancellationToken ct)
+    {
+        const string sql = """
+            -- Close intervals where the price changed.
+            UPDATE "PriceIntervals" price
+            SET "ToDay" = @previousDay
+            FROM "PriceImportStage" stage
+            JOIN "Chains" chain
+              ON RIGHT(chain."Name", 9) = RIGHT(stage."ChainName", 9)
+            JOIN "Stores" store
+              ON store."ChainId" = chain."Id"
+             AND store."Ekatte" = stage."Ekatte"
+             AND store."KzpObjectName" = stage."StoreName"
+            JOIN "ChainProducts" product
+              ON product."ChainId" = chain."Id"
+             AND product."Code" = stage."ProductCode"
+            WHERE price."StoreId" = store."Id"
+              AND price."ChainProductId" = product."Id"
+              AND price."ToDay" IS NULL
+              AND price."FromDay" < @day
+              AND
+              (
+                  price."Retail" <> stage."Retail"
+                  OR price."Promo" IS DISTINCT FROM stage."Promo"
+              );
+
+            -- Close intervals for products/stores/chains absent from
+            -- this complete daily archive.
+            UPDATE "PriceIntervals" price
+            SET "ToDay" = @previousDay
+            WHERE price."ToDay" IS NULL
+              AND price."FromDay" < @day
+              AND NOT EXISTS
+              (
+                  SELECT 1
+                  FROM "Stores" store
+                  JOIN "Chains" chain
+                    ON chain."Id" = store."ChainId"
+                  JOIN "ChainProducts" product
+                    ON product."ChainId" = chain."Id"
+                  JOIN "PriceImportStage" stage
+                    ON RIGHT(stage."ChainName", 9) = RIGHT(chain."Name", 9)
+                   AND stage."Ekatte" = store."Ekatte"
+                   AND stage."StoreName" = store."KzpObjectName"
+                   AND stage."ProductCode" = product."Code"
+                  WHERE store."Id" = price."StoreId"
+                    AND product."Id" = price."ChainProductId"
+              );
+
+            -- Insert new intervals for new products or changed prices.
+            INSERT INTO "PriceIntervals"
+            ("StoreId", "ChainProductId", "FromDay", "ToDay", "Retail", "Promo")
+            SELECT
+                store."Id",
+                product."Id",
+                @day,
+                NULL,
+                stage."Retail",
+                stage."Promo"
+            FROM "PriceImportStage" stage
+            JOIN "Chains" chain
+              ON RIGHT(chain."Name", 9) = RIGHT(stage."ChainName", 9)
+            JOIN "Stores" store
+              ON store."ChainId" = chain."Id"
+             AND store."Ekatte" = stage."Ekatte"
+             AND store."KzpObjectName" = stage."StoreName"
+            JOIN "ChainProducts" product
+              ON product."ChainId" = chain."Id"
+             AND product."Code" = stage."ProductCode"
+            WHERE NOT EXISTS
+            (
+                SELECT 1
+                FROM "PriceIntervals" existing
+                WHERE existing."StoreId" = store."Id"
+                  AND existing."ChainProductId" = product."Id"
+                  AND existing."ToDay" IS NULL
+            );
+            """;
+
+        await using var command = new NpgsqlCommand(sql, connection, transaction);
+        command.Parameters.AddWithValue(
+            "day", NpgsqlDbType.Date, day.ToDateTime(TimeOnly.MinValue));
+        command.Parameters.AddWithValue(
+            "previousDay", NpgsqlDbType.Date,
+            day.AddDays(-1).ToDateTime(TimeOnly.MinValue));
+
+        await command.ExecuteNonQueryAsync(ct);
+    }
+
+    public async Task<ImportResult> RecordDailyImportAsync(
+        DateOnly day,
+        int rows,
+        IReadOnlyDictionary<string, int> rejected,
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        CancellationToken ct)
+    {
+        const string presenceSql = """
+            DELETE FROM "ChainImportDays" WHERE "Day" = @day;
+            DELETE FROM "StoreImportDays" WHERE "Day" = @day;
+
+            INSERT INTO "ChainImportDays" ("ChainId", "Day", "Rows")
+            SELECT c."Id", @day, COUNT(*)::integer
+            FROM "PriceImportStage" s
+            JOIN "Chains" c
+              ON RIGHT(c."Name", 9) = RIGHT(s."ChainName", 9)
+            GROUP BY c."Id";
+
+            INSERT INTO "StoreImportDays" ("StoreId", "Day")
+            SELECT DISTINCT st."Id", @day
+            FROM "PriceImportStage" s
+            JOIN "Chains" c
+              ON RIGHT(c."Name", 9) = RIGHT(s."ChainName", 9)
+            JOIN "Stores" st
+              ON st."ChainId" = c."Id"
+             AND st."Ekatte" = s."Ekatte"
+             AND st."KzpObjectName" = s."StoreName";
+            """;
+
+        await using (var presenceCommand = new NpgsqlCommand(
+            presenceSql, connection, transaction))
+        {
+            presenceCommand.Parameters.AddWithValue(
+                "day", NpgsqlDbType.Date, day.ToDateTime(TimeOnly.MinValue));
+            await presenceCommand.ExecuteNonQueryAsync(ct);
+        }
+
+        const string countSql = """
+            SELECT
+                (SELECT COUNT(DISTINCT "ChainId")::integer
+                 FROM "ChainImportDays" WHERE "Day" = @day),
+                (SELECT COUNT(DISTINCT "StoreId")::integer
+                 FROM "StoreImportDays" WHERE "Day" = @day),
+                (SELECT COUNT(DISTINCT st."Id")::integer
+                 FROM "PriceImportStage" s
+                 JOIN "Chains" c
+                   ON RIGHT(c."Name", 9) = RIGHT(s."ChainName", 9)
+                 JOIN "Stores" st
+                   ON st."ChainId" = c."Id"
+                  AND st."Ekatte" = s."Ekatte"
+                  AND st."KzpObjectName" = s."StoreName"
+                 WHERE st."GeoStatus" = 0);
+            """;
+
+        int chains;
+        int stores;
+        int storesNoGeo;
+
+        await using (var countCommand = new NpgsqlCommand(
+            countSql, connection, transaction))
+        {
+            countCommand.Parameters.AddWithValue(
+                "day", NpgsqlDbType.Date, day.ToDateTime(TimeOnly.MinValue));
+
+            await using var reader = await countCommand.ExecuteReaderAsync(ct);
+            await reader.ReadAsync(ct);
+
+            chains = reader.GetInt32(0);
+            stores = reader.GetInt32(1);
+            storesNoGeo = reader.GetInt32(2);
+        }
+
+        const string upsertRun = """
+            INSERT INTO "ImportRuns"
+            ("Day", "Status", "Attempts", "Chains", "Stores",
+             "Rows", "Rejected", "StoresNoGeo", "Error")
+            VALUES
+            (@day, @status, 0, @chains, @stores,
+             @rows, @rejected, @storesNoGeo, NULL)
+            ON CONFLICT ("Day") DO UPDATE SET
+                "Status" = EXCLUDED."Status",
+                "Chains" = EXCLUDED."Chains",
+                "Stores" = EXCLUDED."Stores",
+                "Rows" = EXCLUDED."Rows",
+                "Rejected" = EXCLUDED."Rejected",
+                "StoresNoGeo" = EXCLUDED."StoresNoGeo",
+                "Error" = NULL;
+            """;
+
+        await using (var runCommand = new NpgsqlCommand(
+            upsertRun, connection, transaction))
+        {
+            runCommand.Parameters.AddWithValue(
+                "day", NpgsqlDbType.Date, day.ToDateTime(TimeOnly.MinValue));
+            runCommand.Parameters.AddWithValue(
+                "status", NpgsqlDbType.Smallint, (short)ImportStatus.Success);
+            runCommand.Parameters.AddWithValue("chains", chains);
+            runCommand.Parameters.AddWithValue("stores", stores);
+            runCommand.Parameters.AddWithValue("rows", rows);
+            runCommand.Parameters.AddWithValue(
+                "rejected", NpgsqlDbType.Jsonb, JsonSerializer.Serialize(rejected));
+            runCommand.Parameters.AddWithValue("storesNoGeo", storesNoGeo);
+
+            await runCommand.ExecuteNonQueryAsync(ct);
+        }
+
+        return new ImportResult(
+            day, ImportStatus.Success, 0, chains, stores, rows,
+            rejected, storesNoGeo, null);
+    }
+}

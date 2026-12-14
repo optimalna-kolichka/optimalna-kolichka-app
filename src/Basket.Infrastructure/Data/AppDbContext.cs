@@ -23,7 +23,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
     public DbSet<ShoppingListEntity> ShoppingLists => Set<ShoppingListEntity>();
     public DbSet<ShoppingListItemEntity> ShoppingListItems => Set<ShoppingListItemEntity>();
     public DbSet<ShoppingListMemberEntity> ShoppingListMembers => Set<ShoppingListMemberEntity>();
-
+    public DbSet<StoreImportDayEntity> StoreImportDays => Set<StoreImportDayEntity>();
     protected override void OnModelCreating(ModelBuilder b)
     {
         base.OnModelCreating(b); // таблиците на Identity
@@ -121,7 +121,16 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
             e.HasOne<ChainProductEntity>().WithMany().HasForeignKey(x => x.ProductBId).OnDelete(DeleteBehavior.Restrict);
             e.HasOne<IdentityUser>().WithMany().HasForeignKey(x => x.DecidedBy).OnDelete(DeleteBehavior.SetNull);
         });
-
+        b.Entity<StoreImportDayEntity>(e =>
+        {
+            e.ToTable("StoreImportDays");
+            e.HasKey(x => new { x.StoreId, x.Day });
+            e.HasOne<StoreEntity>()
+                .WithMany()
+                .HasForeignKey(x => x.StoreId)
+                .OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(x => x.Day);
+        });
         b.Entity<ImportRunEntity>(e =>
         {
             e.ToTable("ImportRuns", t =>
