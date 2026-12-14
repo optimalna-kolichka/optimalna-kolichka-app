@@ -1,6 +1,7 @@
 using System.Threading.RateLimiting;
 using Basket.Infrastructure;
 using Basket.Infrastructure.Data;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
@@ -77,7 +78,12 @@ app.Use(async (ctx, next) =>
 
 app.MapControllers();
 
-// При стартиране (т. 6): миграциите, началните данни и първият администратор (Admin__InitialPassword).
+// При стартиране: автоматично прилагане на EF Core миграциите.
+await using (var scope = app.Services.CreateAsyncScope())
+{
+    var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+    await db.Database.MigrateAsync();
+}
 
 app.Run();
 
