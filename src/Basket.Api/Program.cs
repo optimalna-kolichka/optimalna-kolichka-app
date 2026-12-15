@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.DependencyInjection;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -83,6 +84,28 @@ await using (var scope = app.Services.CreateAsyncScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
     await db.Database.MigrateAsync();
+}
+
+await using (var scope = app.Services.CreateAsyncScope())
+{
+    var roleManager =
+        scope.ServiceProvider.GetRequiredService<RoleManager<IdentityRole>>();
+
+    foreach (var roleName in new[] { "User", "Admin" })
+    {
+        if (!await roleManager.RoleExistsAsync(roleName))
+        {
+            var result = await roleManager.CreateAsync(
+                new IdentityRole(roleName));
+
+            if (!result.Succeeded)
+            {
+                throw new InvalidOperationException(
+                    $"Could not create role '{roleName}': " +
+                    string.Join("; ", result.Errors.Select(e => e.Description)));
+            }
+        }
+    }
 }
 
 app.Run();
