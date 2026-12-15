@@ -43,7 +43,7 @@ public sealed class KzpRowValidator
         }
         else if (!TryParsePrice(row.RetailPrice, out retailPrice))
         {
-            errors.Add("invalid_price");
+            errors.Add("Invalid retail price");
         }
         else
         {
@@ -57,20 +57,7 @@ public sealed class KzpRowValidator
         }
 
 
-        if (!TryParsePrice(row.RetailPrice, out retailPrice))
-        {
-            errors.Add("Invalid retail price");
-        }
-        else
-        {
-            retailPrice = Math.Round(
-                retailPrice,
-                2,
-                MidpointRounding.AwayFromZero);
 
-            if (retailPrice <= 0)
-                errors.Add("Invalid retail price");
-        }
 
         decimal? promoPrice = null;
 
