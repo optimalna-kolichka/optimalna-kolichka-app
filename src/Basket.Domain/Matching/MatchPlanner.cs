@@ -5,9 +5,11 @@ namespace Basket.Domain.Matching;
 /// <summary>Съпоставяне на новите продукти с общите (FR-09, стъпки 1 до 7 от т. 5.2.3). Чиста функция без база.</summary>
 public static class MatchPlanner
 {
-    /// <param name="products">Всички продукти; нови са тези без CanonicalId.</param>
+    /// <param name="products">Всички продукти; нови са тези без CanonicalId и тези с променена категория.</param>
+    /// <param name="groupCategories">Категорията на всеки общ продукт.</param>
     public static MatchPlan Plan(
-        IReadOnlyList<ChainProduct> products, IReadOnlyList<MatchReview> reviews, BrandDictionary brands)
+        IReadOnlyList<ChainProduct> products, IReadOnlyList<MatchReview> reviews, BrandDictionary brands,
+        IReadOnlyDictionary<int, short> groupCategories)
     {
         var known = reviews.ToDictionary(r => (r.ProductAId, r.ProductBId), r => r.Status);
         var rejected = reviews.Where(r => r.Status == MatchReviewStatus.Rejected)
@@ -18,7 +20,10 @@ public static class MatchPlanner
         var byGtin = new Dictionary<string, Group>();
         var byCategory = new Dictionary<short, List<Entry>>();
 
-        foreach (var p in products.Where(p => p.CanonicalId is not null).OrderBy(p => p.Id))
+        var changedCategory = WithChangedCategory(products, reviews, groupCategories);
+        bool IsNew(ChainProduct p) => p.CanonicalId is null || changedCategory.Contains(p.Id);
+
+        foreach (var p in products.Where(p => !IsNew(p)).OrderBy(p => p.Id))
         {
             if (!groups.TryGetValue(p.CanonicalId!.Value, out var group))
                 groups[p.CanonicalId.Value] = group = new Group(p.CanonicalId);
@@ -30,7 +35,7 @@ public static class MatchPlanner
         var merged = 0;
 
         // Вече поставените нови продукти са кандидати за следващите, иначе първият ден не би обединил нищо.
-        var newProducts = products.Where(p => p.CanonicalId is null).OrderBy(p => p.Id).ToList();
+        var newProducts = products.Where(IsNew).OrderBy(p => p.Id).ToList();
         foreach (var product in newProducts)
         {
             var quantity = QuantityParser.Parse(product.Name);
@@ -109,6 +114,42 @@ public static class MatchPlanner
                 byCategory[p.Category] = entries = [];
             entries.Add(new Entry(p, norm, group));
         }
+    }
+
+    /// <summary>
+    /// Продуктите, чиято категория вече не е тази на общия им продукт (т. 5.2.3). Остават тези, които еднакъв баркод
+    /// (FR-09) или решение на администратор (FR-10) свързва с останал член, и съпоставените към тях.
+    /// </summary>
+    private static HashSet<int> WithChangedCategory(
+        IReadOnlyList<ChainProduct> products, IReadOnlyList<MatchReview> reviews,
+        IReadOnlyDictionary<int, short> groupCategories)
+    {
+        var confirmed = reviews.Where(r => r.Status == MatchReviewStatus.Confirmed)
+            .SelectMany(r => new[] { (Id: r.ProductAId, Other: r.ProductBId), (Id: r.ProductBId, Other: r.ProductAId) })
+            .ToLookup(x => x.Id, x => x.Other);
+
+        var changed = new HashSet<int>();
+        foreach (var group in products.Where(p => p.CanonicalId is not null).GroupBy(p => p.CanonicalId!.Value))
+        {
+            if (!groupCategories.TryGetValue(group.Key, out var category))
+                continue;
+
+            var rest = group.ToList();
+            HashSet<short> categories = [category];
+            HashSet<string> barcodes = [];
+            HashSet<int> partners = [];
+            while (rest.Find(p => categories.Contains(p.Category) || partners.Contains(p.Id)
+                                  || (p.Gtin is not null && barcodes.Contains(p.Gtin))) is { } kept)
+            {
+                rest.Remove(kept);
+                categories.Add(kept.Category);
+                partners.UnionWith(confirmed[kept.Id]);
+                if (kept.Gtin is not null)
+                    barcodes.Add(kept.Gtin);
+            }
+            changed.UnionWith(rest.Select(p => p.Id));
+        }
+        return changed;
     }
 
     private sealed record Entry(ChainProduct Product, string Norm, Group Group);

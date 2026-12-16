@@ -11,10 +11,11 @@ public sealed class ProductMatcher(
 
     public MatchDecision Compare(ChainProduct a, ChainProduct b) => ProductSimilarity.Compare(a, b);
 
-    /// <summary>Нов е всеки продукт без общ номер, затова пропуснат или прекъснат ден се довършва при следващото пускане.</summary>
+    /// <summary>Нов е всеки продукт без общ номер или с променена категория, затова пропуснат или прекъснат ден се довършва при следващото пускане.</summary>
     public async Task<MatchRunSummary> MatchNewProductsAsync(DateOnly day, CancellationToken ct)
     {
-        var plan = MatchPlanner.Plan(await products.GetAllAsync(ct), await reviews.GetAllAsync(ct), brands);
+        var plan = MatchPlanner.Plan(
+            await products.GetAllAsync(ct), await reviews.GetAllAsync(ct), brands, await products.GetGroupCategoriesAsync(ct));
 
         // Опашката е първа: ако записът на продуктите се провали, те остават нови, а двойките не се повтарят.
         await reviews.AddAsync(plan.NewReviews, ct);

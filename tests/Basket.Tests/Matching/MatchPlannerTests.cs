@@ -16,7 +16,7 @@ public class MatchPlannerTests
         => new(id, id, gtin ?? "1", name, 1, gtin, null, litres, litres is null ? null : UnitOfMeasure.L, canonicalId);
 
     private static MatchPlan Plan(ChainProduct[] products, params MatchReview[] reviews)
-        => MatchPlanner.Plan(products, reviews, new BrandDictionary([]));
+        => MatchPlanner.Plan(products, reviews, new BrandDictionary([]), new Dictionary<int, short>());
 
     private static int[] MemberIds(MatchedGroup group) => group.NewMembers.Select(p => p.Id).ToArray();
 
@@ -44,7 +44,7 @@ public class MatchPlannerTests
     [Fact]
     public void New_product_gets_quantity_brand_and_barcode()
     {
-        var plan = MatchPlanner.Plan([New(1, "Мляко Верея 500 мл", GtinA)], [], new BrandDictionary(["Верея"]));
+        var plan = MatchPlanner.Plan([New(1, "Мляко Верея 500 мл", GtinA)], [], new BrandDictionary(["Верея"]), new Dictionary<int, short>());
 
         var product = Assert.Single(plan.Groups[0].NewMembers);
         Assert.Equal((GtinA, "верея", 0.5m, UnitOfMeasure.L), (product.Gtin, product.Brand, product.Qty, product.Unit));
@@ -161,5 +161,51 @@ public class MatchPlannerTests
 
         Assert.Equal(70, Assert.Single(plan.Groups).CanonicalId);
         Assert.Empty(plan.NewReviews);
+    }
+
+    // Категорията на общия продукт е тази от съпоставянето; вносът междувременно е сменил категорията на продукта.
+    private static MatchPlan PlanAfterChange(ChainProduct[] products, params MatchReview[] reviews)
+        => MatchPlanner.Plan(products, reviews, new BrandDictionary([]), new Dictionary<int, short> { [70] = 1, [80] = 2 });
+
+    [Fact]
+    public void Product_with_changed_category_is_matched_again()
+    {
+        var moved = Matched(2, 70, "Мляко Верея 1 л", 1) with { Category = 2 };
+        var plan = PlanAfterChange(
+            [Matched(1, 70, "Мляко Верея 1 л", 1), moved, Matched(3, 80, "Мляко Верея 1 л", 1) with { Category = 2 }]);
+
+        var group = Assert.Single(plan.Groups);
+        Assert.Equal(80, group.CanonicalId);
+        Assert.Equal([2], MemberIds(group));
+    }
+
+    [Fact]
+    public void Products_that_change_category_together_stay_together()
+    {
+        var plan = PlanAfterChange(
+            [Matched(1, 70, "Мляко Верея 1 л", 1) with { Category = 3 }, Matched(2, 70, "Мляко Верея 1 л", 1) with { Category = 3 }]);
+
+        var group = Assert.Single(plan.Groups);
+        Assert.Equal((null, (short)3), (group.CanonicalId, group.Category));
+        Assert.Equal([1, 2], MemberIds(group));
+    }
+
+    [Fact]
+    public void Same_barcode_keeps_a_product_from_another_category_and_those_matched_to_it()
+    {
+        var plan = PlanAfterChange(
+            [Matched(1, 70, "Мляко", gtin: GtinA), Matched(2, 70, "Айран", gtin: GtinA) with { Category = 2 },
+             Matched(3, 70, "Айран") with { Category = 2 }]);
+
+        Assert.Empty(plan.Groups);
+    }
+
+    [Fact]
+    public void Confirmed_pair_stays_together_after_a_category_change()
+    {
+        var products = new[] { Matched(1, 70, "Мляко"), Matched(2, 70, "Пр. мляко") with { Category = 2 } };
+
+        Assert.Empty(PlanAfterChange(products, new MatchReview(1, 2, 0.7m, MatchReviewStatus.Confirmed)).Groups);
+        Assert.Single(PlanAfterChange(products, new MatchReview(1, 2, 0.7m, MatchReviewStatus.Pending)).Groups);
     }
 }
