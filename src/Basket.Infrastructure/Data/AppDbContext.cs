@@ -135,7 +135,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
         {
             e.ToTable("ImportRuns", t =>
             {
-                t.HasCheckConstraint("CK_ImportRuns_Attempts", "\"Attempts\" BETWEEN 0 AND 3");
+                t.HasCheckConstraint("CK_ImportRuns_Attempts", "\"Attempts\" BETWEEN 0 AND 4");
                 t.HasCheckConstraint("CK_ImportRuns_Status", "\"Status\" BETWEEN 0 AND 3");
             });
             e.HasKey(x => x.Day);

@@ -220,7 +220,7 @@ namespace Basket.Infrastructure.Data.Migrations
 
                     b.ToTable("ImportRuns", null, t =>
                         {
-                            t.HasCheckConstraint("CK_ImportRuns_Attempts", "\"Attempts\" BETWEEN 0 AND 3");
+                            t.HasCheckConstraint("CK_ImportRuns_Attempts", "\"Attempts\" BETWEEN 0 AND 4");
 
                             t.HasCheckConstraint("CK_ImportRuns_Status", "\"Status\" BETWEEN 0 AND 3");
                         });

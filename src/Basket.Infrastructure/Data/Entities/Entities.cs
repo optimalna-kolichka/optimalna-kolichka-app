@@ -94,7 +94,7 @@ public class ImportRunEntity
 {
     public DateOnly Day { get; set; }
     public ImportStatus Status { get; set; }
-    /// <summary>Брой повторни опити, от 0 до 3.</summary>
+    /// <summary>Брой повторни опити, от 0 до 4.</summary>
     public short Attempts { get; set; }
     public DateTimeOffset? NextAttemptAt { get; set; }
     public int Chains { get; set; }

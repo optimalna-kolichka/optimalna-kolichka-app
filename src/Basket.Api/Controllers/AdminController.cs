@@ -1,66 +1,210 @@
+
+using System.Globalization;
+using Microsoft.AspNetCore.Http;
 using System.Security.Claims;
+using System.Text.Json;
 using Basket.Domain.Interfaces;
 using Basket.Domain.Models;
+using Basket.Infrastructure.Data;
+using Basket.Infrastructure.Data.Entities;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.EntityFrameworkCore;
 
 namespace Basket.Api.Controllers;
 
-/// <summary>Административни функции (FR-27). Договорът е в т. 4.2.2 (Таблица 4) и в docs/API.md.</summary>
+/// <summary>Administrative functions (FR-27).</summary>
 [ApiController]
 [Authorize(Policy = "Admin")]
 [Route("api/admin")]
 public class AdminController : ControllerBase
 {
-    [HttpGet("imports")] public IActionResult Imports([FromQuery] DateOnly? from, [FromQuery] DateOnly? to)
-        => StatusCode(StatusCodes.Status501NotImplemented);
-    /// <summary>Опашката се решава отгоре надолу: решените двойки излизат и идват следващите.</summary>
     private const int MaxReviews = 200;
+    private const string FuelPriceKey = "FuelPriceEur";
+
+    [HttpGet("imports")]
+    public async Task<IActionResult> Imports(
+        [FromQuery] DateOnly? from,
+        [FromQuery] DateOnly? to,
+        [FromServices] AppDbContext db,
+        CancellationToken ct)
+    {
+        if (from.HasValue && to.HasValue && from.Value > to.Value)
+        {
+            return Error(
+                StatusCodes.Status400BadRequest,
+                "INVALID_DATE_RANGE",
+                "'from' cannot be later than 'to'.");
+        }
+
+        var query = db.ImportRuns.AsNoTracking().AsQueryable();
+
+        if (from.HasValue)
+            query = query.Where(x => x.Day >= from.Value);
+
+        if (to.HasValue)
+            query = query.Where(x => x.Day <= to.Value);
+
+        var imports = await query
+            .OrderByDescending(x => x.Day)
+            .Select(x => new
+            {
+                x.Day,
+                x.Status,
+                x.Attempts,
+                x.Chains,
+                x.Stores,
+                x.Rows,
+                x.Rejected,
+                x.StoresNoGeo,
+                x.Error,
+                x.NextAttemptAt
+            })
+            .ToListAsync(ct);
+
+        var result = imports.Select(x => new
+        {
+            x.Day,
+            Status = x.Status.ToString(),
+            x.Attempts,
+            x.Chains,
+            x.Stores,
+            x.Rows,
+            Rejected = DeserializeRejected(x.Rejected),
+            x.StoresNoGeo,
+            x.Error,
+            x.NextAttemptAt
+        });
+
+        return Ok(result);
+    }
 
     [HttpGet("match-reviews")]
     public async Task<IActionResult> MatchReviews(
-        [FromQuery] MatchReviewStatus? status, [FromServices] IMatchReviewRepository reviews, CancellationToken ct)
+        [FromQuery] MatchReviewStatus? status,
+        [FromServices] IMatchReviewRepository reviews,
+        CancellationToken ct)
         => Ok(await reviews.GetQueueAsync(status, MaxReviews, ct));
 
-    // { confirm } → { status }; 409 обединяването е невъзможно (с причината)
     [HttpPost("match-reviews/{id:int}")]
     public async Task<IActionResult> Decide(
-        int id, [FromBody] ReviewDecisionRequest request, [FromServices] IProductMatcher matcher, CancellationToken ct)
+        int id,
+        [FromBody] ReviewDecisionRequest request,
+        [FromServices] IProductMatcher matcher,
+        CancellationToken ct)
     {
         if (request.Confirm is not { } confirm)
-            return Error(StatusCodes.Status400BadRequest, "INVALID_DECISION", "Липсва решение за двойката.");
+            return Error(
+                StatusCodes.Status400BadRequest,
+                "INVALID_DECISION",
+                "A decision is required.");
+
         try
         {
             var result = await matcher.DecideReviewAsync(
-                id, confirm, User.FindFirstValue(ClaimTypes.NameIdentifier)!, ct);
+                id,
+                confirm,
+                User.FindFirstValue(ClaimTypes.NameIdentifier)!,
+                ct);
+
             return result.Applied
                 ? Ok(new { status = result.Status.ToString() })
-                : Error(StatusCodes.Status409Conflict, "MERGE_CONFLICT", result.ConflictReason!);
+                : Error(
+                    StatusCodes.Status409Conflict,
+                    "MERGE_CONFLICT",
+                    result.ConflictReason!);
         }
         catch (KeyNotFoundException)
         {
-            return Error(StatusCodes.Status404NotFound, "REVIEW_NOT_FOUND", "Няма такава двойка.");
+            return Error(
+                StatusCodes.Status404NotFound,
+                "REVIEW_NOT_FOUND",
+                "Review not found.");
+        }
+    }
+
+    [HttpGet("stores")]
+    public async Task<IActionResult> Stores(
+        [FromQuery] GeoStatus? geoStatus,
+        [FromServices] IStoreRepository stores,
+        CancellationToken ct)
+    {
+        if (geoStatus is { } status && !Enum.IsDefined(status))
+            return Error(
+                StatusCodes.Status400BadRequest,
+                "INVALID_GEO_STATUS",
+                "geoStatus must be 0, 1 or 2.");
+
+        return Ok(await stores.ListStoresAsync(geoStatus, ct));
+    }
+
+    [HttpPut("settings/fuel-price")]
+    public async Task<IActionResult> FuelPrice(
+        [FromBody] FuelPriceRequest request,
+        [FromServices] AppDbContext db,
+        CancellationToken ct)
+    {
+        if (request.PriceEur <= 0 || request.PriceEur > 1000)
+        {
+            return Error(
+                StatusCodes.Status400BadRequest,
+                "INVALID_FUEL_PRICE",
+                "Fuel price must be greater than 0 and no more than 1000 EUR.");
+        }
+
+        var setting = await db.AppSettings
+            .SingleOrDefaultAsync(x => x.Key == FuelPriceKey, ct);
+
+        if (setting is null)
+        {
+            setting = new AppSettingEntity
+            {
+                Key = FuelPriceKey,
+                Value = request.PriceEur.ToString(
+                    "0.00",
+                    CultureInfo.InvariantCulture)
+            };
+
+            db.AppSettings.Add(setting);
+        }
+        else
+        {
+            setting.Value = request.PriceEur.ToString(
+                "0.00",
+                CultureInfo.InvariantCulture);
+        }
+
+        await db.SaveChangesAsync(ct);
+
+        return Ok(new
+        {
+            priceEur = request.PriceEur
+        });
+    }
+
+    private static Dictionary<string, int> DeserializeRejected(string json)
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<Dictionary<string, int>>(json) ?? [];
+        }
+        catch (JsonException)
+        {
+            return [];
         }
     }
 
     private ObjectResult Error(int status, string errorCode, string title)
-        => Problem(title: title, statusCode: status,
-            extensions: new Dictionary<string, object?> { ["errorCode"] = errorCode });
-
-    // Обектите по GeoStatus (0 чака, 1 намерен, 2 ненамерен), например обектите без координати (FR-05, FR-27).
-    [HttpGet("stores")]
-    public async Task<IActionResult> Stores(
-        [FromQuery] GeoStatus? geoStatus, [FromServices] IStoreRepository stores, CancellationToken ct)
-    {
-        if (geoStatus is { } status && !Enum.IsDefined(status))
-            return Error(StatusCodes.Status400BadRequest, "INVALID_GEO_STATUS",
-                "geoStatus трябва да е 0 (чака), 1 (намерен) или 2 (ненамерен).");
-
-        return Ok(await stores.ListStoresAsync(geoStatus, ct));
-    }
-    [HttpPut("settings/fuel-price")] public IActionResult FuelPrice([FromBody] object body)
-        => StatusCode(StatusCodes.Status501NotImplemented);
+        => Problem(
+            title: title,
+            statusCode: status,
+            extensions: new Dictionary<string, object?>
+            {
+                ["errorCode"] = errorCode
+            });
 }
 
 public sealed record ReviewDecisionRequest(bool? Confirm);
+
+public sealed record FuelPriceRequest(decimal PriceEur);

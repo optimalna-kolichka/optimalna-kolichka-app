@@ -99,7 +99,7 @@ public sealed class ImportRetryServiceTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Failed_result_schedules_retry_after_five_minutes()
+    public async Task Failed_result_schedules_retry_after_two_hours()
     {
         var day = new DateOnly(2026, 12, 15);
 
@@ -130,12 +130,12 @@ public sealed class ImportRetryServiceTests : IAsyncLifetime
 
         Assert.InRange(
             run.NextAttemptAt!.Value,
-            before.AddMinutes(5),
-            after.AddMinutes(5));
+            before.AddHours(2),
+            after.AddHours(2));
     }
 
     [Fact]
-    public async Task Exception_schedules_retry_after_five_minutes()
+    public async Task Exception_schedules_retry_after_two_hours()
     {
         var day = new DateOnly(2026, 12, 15);
 
@@ -163,12 +163,12 @@ public sealed class ImportRetryServiceTests : IAsyncLifetime
 
         Assert.InRange(
             run.NextAttemptAt!.Value,
-            before.AddMinutes(5),
-            after.AddMinutes(5));
+            before.AddHours(2),
+            after.AddHours(2));
     }
 
     [Fact]
-    public async Task Third_failed_attempt_sets_final_failed_status()
+    public async Task Third_failed_attempt_schedules_fourth_attempt()
     {
         var day = new DateOnly(2026, 12, 15);
 
@@ -195,15 +195,63 @@ public sealed class ImportRetryServiceTests : IAsyncLifetime
 
         var service = CreateService(db, importer);
 
+        var before = DateTimeOffset.UtcNow;
+
+        await service.ExecuteAttemptAsync(day, CancellationToken.None);
+
+        var after = DateTimeOffset.UtcNow;
+
+        var run = await db.ImportRuns.SingleAsync(x => x.Day == day);
+
+        Assert.Equal(ImportStatus.Pending, run.Status);
+        Assert.Equal((short)3, run.Attempts);
+        Assert.NotNull(run.NextAttemptAt);
+
+        Assert.InRange(
+            run.NextAttemptAt!.Value,
+            before.AddHours(2),
+            after.AddHours(2));
+    }
+
+    [Fact]
+    public async Task Fourth_failed_attempt_sets_final_failed_status()
+    {
+        var day = new DateOnly(2026, 12, 15);
+
+        var importer = new Mock<IPriceImporter>();
+
+        importer
+            .Setup(x => x.ImportDayAsync(day, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(CreateResult(
+                day,
+                ImportStatus.Failed,
+                "Still failing"));
+
+        await using var db = CreateDbContext();
+
+        db.ImportRuns.Add(new ImportRunEntity
+        {
+            Day = day,
+            Status = ImportStatus.Pending,
+            Attempts = 3,
+            Rejected = "{}"
+        });
+
+        await db.SaveChangesAsync();
+
+        var service = CreateService(db, importer);
+
         await service.ExecuteAttemptAsync(day, CancellationToken.None);
 
         var run = await db.ImportRuns.SingleAsync(x => x.Day == day);
 
         Assert.Equal(ImportStatus.Failed, run.Status);
-        Assert.Equal((short)3, run.Attempts);
+        Assert.Equal((short)4, run.Attempts);
         Assert.Null(run.NextAttemptAt);
+        importer.Verify(
+    x => x.ImportDayAsync(day, It.IsAny<CancellationToken>()),
+    Times.Once);
     }
-
     [Theory]
     [InlineData(ImportStatus.Success)]
     [InlineData(ImportStatus.Incomplete)]
@@ -251,7 +299,7 @@ public sealed class ImportRetryServiceTests : IAsyncLifetime
         {
             Day = day,
             Status = ImportStatus.Pending,
-            Attempts = 3,
+            Attempts = 4,
             Rejected = "{}"
         });
 
@@ -264,7 +312,7 @@ public sealed class ImportRetryServiceTests : IAsyncLifetime
         var run = await db.ImportRuns.SingleAsync(x => x.Day == day);
 
         Assert.Equal(ImportStatus.Failed, run.Status);
-        Assert.Equal((short)3, run.Attempts);
+        Assert.Equal((short)4, run.Attempts);
         Assert.Null(run.NextAttemptAt);
 
         importer.Verify(

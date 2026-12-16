@@ -7,14 +7,15 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Basket.Api.Services;
 
-public sealed class ImportRetryService
+public sealed class ImportRetryService : IImportRetryService
 {
-    private const short MaxAttempts = 3;
+    private const short MaxAttempts = 4;
 
     private static readonly TimeSpan[] RetryDelays =
     [
-        TimeSpan.FromMinutes(5),
-        TimeSpan.FromMinutes(15)
+        TimeSpan.FromHours(2),
+    TimeSpan.FromHours(2),
+    TimeSpan.FromHours(2)
     ];
 
     private readonly AppDbContext _db;
