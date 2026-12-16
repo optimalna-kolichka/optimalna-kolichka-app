@@ -59,6 +59,9 @@ public sealed class ProductRepository(AppDbContext db) : IProductRepository
         await transaction.CommitAsync(ct);
     }
 
+    public Task<IReadOnlyList<ProductSearchResult>> SearchAsync(ProductQuery query, CancellationToken ct)
+        => ProductSearch.SearchAsync(db, query, ct);
+
     private static string UnitText(UnitOfMeasure unit) => unit switch
     {
         UnitOfMeasure.Kg => "кг",

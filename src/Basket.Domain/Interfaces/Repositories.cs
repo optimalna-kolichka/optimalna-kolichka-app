@@ -13,6 +13,8 @@ public interface IProductRepository
 
     /// <summary>Записва общите продукти и новите им членове в една транзакция.</summary>
     Task SaveMatchesAsync(IReadOnlyList<MatchedGroup> groups, CancellationToken ct);
+
+    Task<IReadOnlyList<ProductSearchResult>> SearchAsync(ProductQuery query, CancellationToken ct);
 }
 
 public interface IMatchReviewRepository
