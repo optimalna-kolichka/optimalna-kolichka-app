@@ -30,8 +30,12 @@ public static class ProductSimilarity
     }
 
     public static decimal Sim(ChainProduct a, ChainProduct b)
+        => Sim(a, ProductName.Normalize(a.Name), b, ProductName.Normalize(b.Name));
+
+    /// <summary>С готови norm, за да не се нормализира едно име за всяка двойка.</summary>
+    internal static decimal Sim(ChainProduct a, string normA, ChainProduct b, string normB)
     {
-        var sim = NameWeight * NameSimilarity(ProductName.Normalize(a.Name), ProductName.Normalize(b.Name))
+        var sim = NameWeight * NameSimilarity(normA, normB)
                 + (QuantitiesMatch(a, b) ? QuantityWeight : 0);
 
         if (a.Brand is null || b.Brand is null)
@@ -53,7 +57,7 @@ public static class ProductSimilarity
 
     private static bool BothQuantitiesKnown(ChainProduct a, ChainProduct b) => a.Qty is not null && b.Qty is not null;
 
-    private static bool QuantitiesMatch(ChainProduct a, ChainProduct b)
+    internal static bool QuantitiesMatch(ChainProduct a, ChainProduct b)
         => a.Qty is { } qa && b.Qty is { } qb && a.Unit == b.Unit
            && Math.Abs(qa - qb) <= QuantityTolerance * Math.Max(qa, qb);
 
