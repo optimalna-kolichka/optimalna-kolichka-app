@@ -1,6 +1,7 @@
 using System.Threading.RateLimiting;
 using Basket.Infrastructure;
 using Basket.Infrastructure.Data;
+using Basket.Api.Services;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Identity;
@@ -25,7 +26,8 @@ builder.Services.AddControllersWithViews(o => o.Filters.Add(new AutoValidateAnti
 // Грешките като ProblemDetails (RFC 7807) с поле errorCode, без стек-трейс (т. 4.2.2, т. 7).
 builder.Services.AddProblemDetails();
 builder.Services.AddInfrastructure(builder.Configuration);
-
+builder.Services.AddScoped<ImportRetryService>();
+builder.Services.AddHostedService<DailyImportWorker>();
 // ASP.NET Core Identity: cookie сесия, роли User и Admin (FR-26, т. 2.2).
 builder.Services
     .AddIdentity<IdentityUser, IdentityRole>()

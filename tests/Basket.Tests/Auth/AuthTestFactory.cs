@@ -1,4 +1,5 @@
-
+using Basket.Api.Services;
+using Microsoft.Extensions.Hosting;
 using Basket.Infrastructure.Data;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -17,6 +18,15 @@ public sealed class AuthTestFactory(string connectionString)
 
         builder.ConfigureServices(services =>
         {
+            var worker = services.SingleOrDefault(
+    descriptor =>
+        descriptor.ServiceType == typeof(IHostedService) &&
+        descriptor.ImplementationType == typeof(DailyImportWorker));
+
+            if (worker is not null)
+            {
+                services.Remove(worker);
+            }
             services.RemoveAll<DbContextOptions<AppDbContext>>();
             services.RemoveAll<AppDbContext>();
 
