@@ -3,6 +3,7 @@ using Basket.Domain.Models;
 using Basket.Infrastructure;
 using Basket.Infrastructure.Data;
 using Basket.Infrastructure.Data.Entities;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -72,6 +73,78 @@ public sealed class MatchNewProductsIntegrationTests : IAsyncLifetime
         var group = await InDb(db => db.CanonicalProducts.SingleAsync());
         Assert.Equal(("Мляко", "л"), (group.DisplayName, group.Unit.TrimEnd()));
     }
+
+    [Fact]
+    public async Task Lists_follow_a_product_matched_again_after_a_category_change()
+    {
+        await AddProducts("Айран Верея 1 л", "Боза Радомир 1 л", "Боза Радомир 1 л.");
+        await Match();
+        var before = await Products();
+        var (ayran, boza) = (before[0].CanonicalId!.Value, before[1].CanonicalId!.Value);
+        Assert.Equal(boza, before[2].CanonicalId);
+
+        // Айранът остава сам в групата си и тя изчезва; от двете бози се мести само едната.
+        await AddProducts("Айран Верея 1 л", "Боза Радомир 1 л");
+        await InDb(async db =>
+        {
+            var rows = await db.ChainProducts.OrderBy(p => p.Id).ToListAsync();
+            foreach (var i in new[] { 0, 2, 3, 4 })
+                rows[i].Category = 2;
+            db.Users.Add(new IdentityUser("owner") { Id = "owner" });
+            db.ShoppingLists.AddRange(
+                List("айран", Any(ayran, 2)), List("боза", Any(boza, 3)), List("точно тази боза", Exact(rows[2].Id, 1)));
+            await db.SaveChangesAsync();
+        });
+
+        Assert.Equal(new MatchRunSummary(4, Merged: 2, ToReview: 0, Distinct: 2), await Match());
+
+        var after = await Products();
+        Assert.Equal(boza, after[1].CanonicalId);
+        Assert.Equal(after[0].CanonicalId, after[3].CanonicalId);
+        Assert.Equal(after[2].CanonicalId, after[4].CanonicalId);
+        Assert.NotEqual(boza, after[2].CanonicalId);
+        Assert.False(await InDb(db => db.CanonicalProducts.AnyAsync(c => c.Id == ayran)));
+
+        var items = await InDb(db => db.ShoppingLists.OrderBy(l => l.Id).SelectMany(l => l.Items).ToListAsync());
+        Assert.Equal([(after[0].CanonicalId, null, 2m), (boza, null, 3m), (null, after[2].Id, 1m)],
+            items.OrderBy(i => i.Id).Select(i => (i.CanonicalId, i.ChainProductId, i.Qty)));
+        Assert.Equal(new MatchRunSummary(0, 0, 0, 0), await Match());
+    }
+
+    [Fact]
+    public async Task Exact_product_joins_the_any_equivalent_item_of_its_new_group()
+    {
+        await AddProducts("Боза Радомир 1 л", "Боза Радомир 1 л.");
+        await Match();
+        var moved = (await Products())[1].Id;
+        await AddProducts("Айран Верея 1 л");
+        await InDb(db => db.ChainProducts.Where(p => p.Name.StartsWith("Айран"))
+            .ExecuteUpdateAsync(set => set.SetProperty(p => p.Category, (short)2).SetProperty(p => p.Name, "Боза Радомир 1 л")));
+        await Match();
+        var target = (await Products())[2].CanonicalId!.Value;
+        await InDb(async db =>
+        {
+            (await db.ChainProducts.SingleAsync(p => p.Id == moved)).Category = 2;
+            db.Users.Add(new IdentityUser("owner") { Id = "owner" });
+            db.ShoppingLists.Add(List("и двете", Any(target, 2), Exact(moved, 3)));
+            await db.SaveChangesAsync();
+        });
+
+        await Match();
+
+        // Списък не може да съдържа „всеки еквивалент“ и конкретен продукт от същия общ (FR-11).
+        var item = Assert.Single(await InDb(db => db.ShoppingListItems.ToListAsync()));
+        Assert.Equal((target, null, 5m), (item.CanonicalId, item.ChainProductId, item.Qty));
+    }
+
+    private static ShoppingListEntity List(string name, params ShoppingListItemEntity[] items)
+        => new() { OwnerId = "owner", Name = name, Items = items.ToList() };
+
+    private static ShoppingListItemEntity Any(int canonicalId, decimal qty)
+        => new() { CanonicalId = canonicalId, AnyEquivalent = true, Qty = qty };
+
+    private static ShoppingListItemEntity Exact(int productId, decimal qty)
+        => new() { ChainProductId = productId, Qty = qty };
 
     private async Task<MatchRunSummary> Match()
     {

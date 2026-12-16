@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Basket.Infrastructure.Repositories;
 
-public sealed class ProductRepository(AppDbContext db) : IProductRepository
+public sealed class ProductRepository(AppDbContext db, IShoppingListRepository lists) : IProductRepository
 {
     private const string Pack = "оп";
 
@@ -15,6 +15,9 @@ public sealed class ProductRepository(AppDbContext db) : IProductRepository
         var rows = await db.ChainProducts.AsNoTracking().ToListAsync(ct);
         return rows.ConvertAll(ToDomain);
     }
+
+    public async Task<IReadOnlyDictionary<int, short>> GetGroupCategoriesAsync(CancellationToken ct)
+        => await db.CanonicalProducts.ToDictionaryAsync(c => c.Id, c => c.Category, ct);
 
     public async Task<IReadOnlyList<ChainProduct>> GetGroupsOfAsync(int productAId, int productBId, CancellationToken ct)
     {
@@ -38,7 +41,9 @@ public sealed class ProductRepository(AppDbContext db) : IProductRepository
         db.CanonicalProducts.AddRange(added.Values);
         await db.SaveChangesAsync(ct); // номерата са нужни за членовете
 
-        var rows = await db.ChainProducts.Where(p => p.CanonicalId == null).ToDictionaryAsync(p => p.Id, ct);
+        var memberIds = groups.SelectMany(g => g.NewMembers).Select(p => p.Id).ToArray();
+        var rows = await db.ChainProducts.Where(p => memberIds.Contains(p.Id)).ToDictionaryAsync(p => p.Id, ct);
+        var moves = new List<(int From, int To)>();
         foreach (var group in groups)
         {
             var canonicalId = group.CanonicalId ?? added[group].Id;
@@ -49,6 +54,8 @@ public sealed class ProductRepository(AppDbContext db) : IProductRepository
                 row.Brand = member.Brand;
                 row.Qty = member.Qty;
                 row.Unit = member.Unit is { } unit ? UnitText(unit) : null;
+                if (row.CanonicalId is { } previous)
+                    moves.Add((previous, canonicalId));
                 row.CanonicalId = canonicalId;
             }
         }
@@ -62,6 +69,17 @@ public sealed class ProductRepository(AppDbContext db) : IProductRepository
             var ids = byUnit.ToArray();
             await db.CanonicalProducts.Where(c => ids.Contains(c.Id) && c.Unit == Pack)
                 .ExecuteUpdateAsync(set => set.SetProperty(c => c.Unit, byUnit.Key), ct);
+        }
+
+        foreach (var from in moves.GroupBy(m => m.From, m => m.To))
+        {
+            if (!await db.ChainProducts.AnyAsync(p => p.CanonicalId == from.Key, ct))
+            {
+                await lists.RedirectCanonicalAsync(from.Key, from.First(), ct);
+                await db.CanonicalProducts.Where(c => c.Id == from.Key).ExecuteDeleteAsync(ct);
+            }
+            foreach (var to in from.Distinct())
+                await lists.RedirectCanonicalAsync(to, to, ct);
         }
 
         await transaction.CommitAsync(ct);

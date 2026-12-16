@@ -11,10 +11,16 @@ public interface IProductRepository
 {
     Task<IReadOnlyList<ChainProduct>> GetAllAsync(CancellationToken ct);
 
+    /// <summary>Категорията на всеки общ продукт по номера му.</summary>
+    Task<IReadOnlyDictionary<int, short>> GetGroupCategoriesAsync(CancellationToken ct);
+
     /// <summary>Двата продукта и всички членове на общите им продукти.</summary>
     Task<IReadOnlyList<ChainProduct>> GetGroupsOfAsync(int productAId, int productBId, CancellationToken ct);
 
-    /// <summary>Записва общите продукти и новите им членове в една транзакция.</summary>
+    /// <summary>
+    /// Записва общите продукти и новите им членове в една транзакция. Ако член идва от друг общ продукт,
+    /// позициите в списъците го следват, а опразненият общ продукт се маха.
+    /// </summary>
     Task SaveMatchesAsync(IReadOnlyList<MatchedGroup> groups, CancellationToken ct);
 
     Task<IReadOnlyList<ProductSearchResult>> SearchAsync(ProductQuery query, CancellationToken ct);
@@ -51,7 +57,7 @@ public interface IShoppingListRepository
 {
     /// <summary>
     /// Позициите за общия продукт fromId минават към toId; повтарящите се стават една (FR-11, т. 5.2.3).
-    /// Вика се в транзакцията на обединяването, преди членовете да са преместени.
+    /// Вика се в транзакцията на обединяването. С fromId == toId само обединява повтарящите се.
     /// </summary>
     Task RedirectCanonicalAsync(int fromId, int toId, CancellationToken ct);
 }
