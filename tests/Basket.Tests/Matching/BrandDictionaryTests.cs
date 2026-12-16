@@ -20,13 +20,14 @@ public class BrandDictionaryTests
         Assert.Null(Brands.Find("Чвор бор"));
     }
 
-    // Файлът се редактира на ръка от всички: повторено изписване би дало случайна марка.
+    // Файлът се редактира на ръка от всички: едно изписване на два реда разделя марката („Меззек“ и „Mezzek“).
     [Fact]
-    public void Shipped_file_has_no_repeated_spelling()
+    public void Shipped_file_has_no_spelling_on_two_lines()
     {
         var spellings = File.ReadLines(Path.Combine(AppContext.BaseDirectory, "StaticData", "brands.txt"))
             .Where(line => !line.StartsWith('#'))
-            .SelectMany(line => line.Split(',')).Select(s => s.Trim().ToLowerInvariant()).Where(s => s != "").ToList();
+            .SelectMany(line => line.Split(',').Select(s => ProductName.ToCyrillic(s.Trim())).Where(s => s != "").Distinct())
+            .ToList();
 
         Assert.True(spellings.Count > 100);
         Assert.Empty(spellings.GroupBy(s => s).Where(g => g.Count() > 1).Select(g => g.Key));
