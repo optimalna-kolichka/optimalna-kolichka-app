@@ -27,7 +27,7 @@ public static class MatchPlanner
         {
             if (!groups.TryGetValue(p.CanonicalId!.Value, out var group))
                 groups[p.CanonicalId.Value] = group = new Group(p.CanonicalId);
-            Place(p, ProductName.Normalize(p.Name), group);
+            Place(p, ProductName.Normalize(p.Name), ProductName.DistinctiveWords(p.Name), group);
         }
 
         var changed = new List<Group>();
@@ -47,11 +47,12 @@ public static class MatchPlanner
                 Unit = quantity?.Unit,
             };
             var norm = ProductName.Normalize(a.Name);
-            var uncertain = new List<(Entry Candidate, decimal Sim)>();
+            var words = ProductName.DistinctiveWords(a.Name);
+            var uncertain = new List<(Entry Candidate, decimal Sim, bool IsQueued)>();
 
             var group = a.Gtin is not null && byGtin.TryGetValue(a.Gtin, out var sameBarcode)
                 ? sameBarcode
-                : FindBySimilarity(a, norm, uncertain);
+                : FindBySimilarity(a, norm, words, uncertain);
 
             if (group is null)
                 group = new Group(null);
@@ -61,13 +62,15 @@ public static class MatchPlanner
             if (group.NewMembers.Count == 0)
                 changed.Add(group);
             group.NewMembers.Add(a);
-            Place(a, norm, group);
+            Place(a, norm, words, group);
 
-            newReviews.AddRange(uncertain
-                .Where(u => u.Candidate.Group != group)
-                .Select(u => new MatchReview(
-                    Math.Min(a.Id, u.Candidate.Product.Id), Math.Max(a.Id, u.Candidate.Product.Id),
-                    u.Sim, MatchReviewStatus.Pending)));
+            // Само най-близката двойка: с всички опашката е над милион и никой не може да я прегледа.
+            var closest = uncertain.Where(u => u.Candidate.Group != group)
+                .OrderByDescending(u => u.Sim).ThenBy(u => u.Candidate.Product.Id).FirstOrDefault();
+            if (closest is { Candidate: not null, IsQueued: false })
+                newReviews.Add(new MatchReview(
+                    Math.Min(a.Id, closest.Candidate.Product.Id), Math.Max(a.Id, closest.Candidate.Product.Id),
+                    closest.Sim, MatchReviewStatus.Pending));
         }
 
         return new MatchPlan(
@@ -77,9 +80,10 @@ public static class MatchPlanner
             newReviews,
             new MatchRunSummary(newProducts.Count, merged, newReviews.Count, newProducts.Count - merged));
 
-        Group? FindBySimilarity(ChainProduct a, string norm, List<(Entry, decimal)> uncertain)
+        Group? FindBySimilarity(ChainProduct a, string norm, string[] words, List<(Entry, decimal, bool)> uncertain)
         {
-            var matches = new List<(Entry Candidate, decimal Sim)>();
+            var matches = new List<(Entry Candidate, decimal Sim, bool IsConfirmed)>();
+            var differing = new HashSet<Group>();
             foreach (var b in byCategory.GetValueOrDefault(a.Category, []))
             {
                 if ((a.Gtin is not null && b.Product.Gtin is not null) || !b.Group.AcceptsQuantityOf(a))
@@ -89,30 +93,35 @@ public static class MatchPlanner
                 var isKnown = known.TryGetValue(
                     (Math.Min(a.Id, b.Product.Id), Math.Max(a.Id, b.Product.Id)), out var status);
                 if (isKnown && status == MatchReviewStatus.Confirmed)
-                    matches.Add((b, 1));
+                    matches.Add((b, 1, true));
                 if (isKnown && status != MatchReviewStatus.Pending)
                     continue;
 
                 var sim = ProductSimilarity.Sim(a, norm, b.Product, b.Norm);
-                if (sim >= ProductSimilarity.MergeThreshold)
-                    matches.Add((b, sim));
-                else if (sim >= ProductSimilarity.ReviewThreshold && !isKnown)
-                    uncertain.Add((b, sim));
+                var wordsDiffer = sim >= ProductSimilarity.MergeThreshold && ProductSimilarity.WordsDiffer(words, b.Words);
+                if (wordsDiffer)
+                    differing.Add(b.Group);
+                if (sim >= ProductSimilarity.MergeThreshold && !wordsDiffer)
+                    matches.Add((b, sim, false));
+                else if (sim >= ProductSimilarity.ReviewThreshold)
+                    uncertain.Add((b, sim, isKnown));
             }
 
-            return matches.OrderByDescending(m => m.Sim)
+            // Различаващ се член спира целия общ продукт, иначе „манго“ и „малина“ се събират през име без вкус.
+            return matches.Where(m => m.IsConfirmed || !differing.Contains(m.Candidate.Group))
+                .OrderByDescending(m => m.Sim)
                 .Select(m => m.Candidate.Group)
                 .FirstOrDefault(g => g.AcceptsBarcodeOf(a) && !g.Members.Exists(m => rejected[a.Id].Contains(m.Id)));
         }
 
-        void Place(ChainProduct p, string norm, Group group)
+        void Place(ChainProduct p, string norm, string[] words, Group group)
         {
             group.Members.Add(p);
             if (p.Gtin is not null)
                 byGtin.TryAdd(p.Gtin, group);
             if (!byCategory.TryGetValue(p.Category, out var entries))
                 byCategory[p.Category] = entries = [];
-            entries.Add(new Entry(p, norm, group));
+            entries.Add(new Entry(p, norm, words, group));
         }
     }
 
@@ -152,7 +161,7 @@ public static class MatchPlanner
         return changed;
     }
 
-    private sealed record Entry(ChainProduct Product, string Norm, Group Group);
+    private sealed record Entry(ChainProduct Product, string Norm, string[] Words, Group Group);
 
     private sealed class Group(int? canonicalId)
     {

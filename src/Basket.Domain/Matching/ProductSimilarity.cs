@@ -12,6 +12,8 @@ public static class ProductSimilarity
     private const decimal BrandWeight = 0.25m;
     private const decimal QuantityWeight = 0.15m;
     private const decimal QuantityTolerance = 0.10m;
+    private const int MinAbbreviation = 4; // при 3 „био“ е съкращение на „биобронхо“
+    private const decimal SameWordThreshold = 0.75m; // при 0,70 „телешко“ и „пилешко“ са една дума
 
     public static MatchDecision Compare(ChainProduct a, ChainProduct b)
     {
@@ -23,7 +25,8 @@ public static class ProductSimilarity
 
         return Sim(a, b) switch
         {
-            >= MergeThreshold => MatchDecision.Merge,
+            >= MergeThreshold when !WordsDiffer(
+                ProductName.DistinctiveWords(a.Name), ProductName.DistinctiveWords(b.Name)) => MatchDecision.Merge,
             >= ReviewThreshold => MatchDecision.Review,
             _ => MatchDecision.Distinct,
         };
@@ -45,6 +48,27 @@ public static class ProductSimilarity
 
         // Без закръгляне 2/3 в T дава 0,7999… вместо точно 0,80.
         return Math.Round(sim, 10);
+    }
+
+    /// <summary>
+    /// И в двете имена има дума или число, което липсва в другото („манго“ и „малина“, 2% и 3,6%). Такава двойка не се
+    /// обединява автоматично. Това допълва FR-09 от версия 1.1 на спецификацията.
+    /// </summary>
+    internal static bool WordsDiffer(string[] a, string[] b) => HasMissingWord(a, b) && HasMissingWord(b, a);
+
+    private static bool HasMissingWord(string[] from, string[] other)
+        => Array.Exists(from, word => !Array.Exists(other, o => IsSameWord(word, o)));
+
+    // Числата се сравняват точно; при думите се допускат съкращение и малка разлика в изписването.
+    private static bool IsSameWord(string a, string b)
+    {
+        if (a == b)
+            return true;
+        if (char.IsAsciiDigit(a[0]) || char.IsAsciiDigit(b[0]))
+            return false;
+        return (Math.Min(a.Length, b.Length) >= MinAbbreviation
+                && (a.StartsWith(b, StringComparison.Ordinal) || b.StartsWith(a, StringComparison.Ordinal)))
+            || NameSimilarity(a, b) >= SameWordThreshold;
     }
 
     /// <summary>T = 1 − Левенщайн / по-голямата дължина, върху нормализирани наименования.</summary>

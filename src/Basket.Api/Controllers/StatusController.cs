@@ -1,21 +1,73 @@
-using Microsoft.AspNetCore.Authorization;
+
+using System.Globalization;
+using Basket.Domain.Models;
+using Basket.Infrastructure.Data;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.EntityFrameworkCore;
 
 namespace Basket.Api.Controllers;
 
-/// <summary>Състояние на цените (FR-03) и стойностите по подразбиране (FR-14). Договорът е в т. 4.2.2 (Таблица 4) и в docs/API.md.</summary>
 [ApiController]
 [Route("api/status")]
-public class StatusController : ControllerBase
+public class StatusController(AppDbContext db) : ControllerBase
 {
-    // { pricesDate, isStale, lastImportStatus, staleChains }
     [HttpGet]
-    public IActionResult Get()
-        => StatusCode(StatusCodes.Status501NotImplemented);
+    public async Task<IActionResult> Get(CancellationToken ct)
+    {
+        var pricesDate = await db.ChainImportDays
+            .MaxAsync(x => (DateOnly?)x.Day, ct);
 
-    // { radiusKm, k, mode, consumptionL100, fuelPriceEur, maxTourKm } (FR-06, FR-14, OptimizationDefaults)
+        var lastImportStatus = await db.ImportRuns
+            .OrderByDescending(x => x.Day)
+            .Select(x => (ImportStatus?)x.Status)
+            .FirstOrDefaultAsync(ct);
+
+        var staleChains = 0;
+
+        if (pricesDate.HasValue)
+        {
+            staleChains = await db.ChainImportDays
+                .GroupBy(x => x.ChainId)
+                .Select(g => g.Max(x => x.Day))
+                .CountAsync(day => day < pricesDate.Value, ct);
+        }
+
+        var yesterday = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(-1);
+
+        return Ok(new
+        {
+            pricesDate,
+            isStale = !pricesDate.HasValue || pricesDate.Value < yesterday,
+            lastImportStatus = lastImportStatus?.ToString(),
+            staleChains
+        });
+    }
+
     [HttpGet("/api/settings/defaults")]
-    public IActionResult Defaults()
-        => StatusCode(StatusCodes.Status501NotImplemented);
+    public async Task<IActionResult> Defaults(CancellationToken ct)
+    {
+        var fuelPriceValue = await db.AppSettings
+            .AsNoTracking()
+            .Where(x => x.Key == "FuelPriceEur")
+            .Select(x => x.Value)
+            .FirstOrDefaultAsync(ct);
+
+        var fuelPrice = decimal.TryParse(
+            fuelPriceValue,
+            NumberStyles.Number,
+            CultureInfo.InvariantCulture,
+            out var parsedPrice)
+                ? parsedPrice
+                : OptimizationDefaults.FuelPriceEur;
+
+        return Ok(new
+        {
+            radiusKm = OptimizationDefaults.RadiusKm,
+            k = OptimizationDefaults.K,
+            mode = OptimizationDefaults.Mode.ToString(),
+            consumptionL100 = OptimizationDefaults.ConsumptionL100,
+            fuelPriceEur = fuelPrice,
+            maxTourKm = OptimizationDefaults.MaxTourKm
+        });
+    }
 }
