@@ -25,4 +25,7 @@
   <ItemGroup>
     <Using Include="Xunit" />
   </ItemGroup>
+  <ItemGroup>
+    <None Include="..\..\docs\nfr-04-matching.csv" Link="Matching\nfr-04-matching.csv" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>
