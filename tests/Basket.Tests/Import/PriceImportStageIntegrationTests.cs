@@ -440,4 +440,147 @@ public sealed class PriceImportStageIntegrationTests : IAsyncLifetime
         var count = Convert.ToInt32(await verifyCommand.ExecuteScalarAsync());
         Assert.Equal(1, count);
     }
+
+
+
+    [Fact]
+    public async Task Incomplete_import_detects_new_store_with_same_store_count()
+    {
+        await using var connection = await OpenConnectionAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+
+        var ids = await SeedBaseDataAsync(connection, transaction);
+
+        // Evidentiramo jučerašnji uspešan import.
+        await using (var previousImport = new NpgsqlCommand(
+            """
+        INSERT INTO "ChainImportDays" ("ChainId", "Day", "Rows")
+        VALUES (@chain, DATE '2026-12-13', 1);
+
+        INSERT INTO "StoreImportDays" ("StoreId", "Day")
+        VALUES (@store, DATE '2026-12-13');
+
+        INSERT INTO "ImportRuns"
+        ("Day", "Status", "Attempts", "Chains", "Stores",
+         "Rows", "Rejected", "StoresNoGeo", "Error")
+        VALUES
+        (DATE '2026-12-13', 1, 0, 1, 1, 1, '{}'::jsonb, 1, NULL);
+        """,
+            connection,
+            transaction))
+        {
+            previousImport.Parameters.AddWithValue("chain", ids.ChainId);
+            previousImport.Parameters.AddWithValue("store", ids.StoreId);
+            await previousImport.ExecuteNonQueryAsync();
+        }
+
+        var stage = new PriceImportStage();
+        await stage.CreateAsync(
+            connection, transaction, CancellationToken.None);
+
+        // Današnji arhiv sadrži drugu prodavnicu umesto jučerašnje.
+        await using (var newStore = new NpgsqlCommand(
+            """
+        INSERT INTO "PriceImportStage"
+        (
+            "ChainName", "Ekatte", "StoreName",
+            "ProductName", "ProductCode", "Category",
+            "Retail", "Promo"
+        )
+        VALUES
+        (
+            'Test Chain_123456789', '12345', 'New Store',
+            'Test Product', '100', 1, 10, NULL
+        );
+        """,
+            connection,
+            transaction))
+        {
+            await newStore.ExecuteNonQueryAsync();
+        }
+
+        var completeness = await stage.CheckCompletenessAsync(
+            new DateOnly(2026, 12, 14),
+            connection,
+            transaction,
+            CancellationToken.None);
+
+        Assert.False(completeness.IsComplete);
+        Assert.Equal(1, completeness.Chains);
+        Assert.Equal(1, completeness.Stores);
+        Assert.Equal(1, completeness.StoresNoGeo);
+
+        await transaction.RollbackAsync();
+    }
+
+    [Fact]
+    public async Task Incomplete_import_detects_new_chain()
+    {
+        await using var connection = await OpenConnectionAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+
+        var ids = await SeedBaseDataAsync(connection, transaction);
+
+        // Jučerašnji import sadržao je jedan lanac i jednu prodavnicu.
+        await using (var previousImport = new NpgsqlCommand(
+            """
+        INSERT INTO "ChainImportDays" ("ChainId", "Day", "Rows")
+        VALUES (@chain, DATE '2026-12-13', 1);
+
+        INSERT INTO "StoreImportDays" ("StoreId", "Day")
+        VALUES (@store, DATE '2026-12-13');
+
+        INSERT INTO "ImportRuns"
+        ("Day", "Status", "Attempts", "Chains", "Stores",
+         "Rows", "Rejected", "StoresNoGeo", "Error")
+        VALUES
+        (DATE '2026-12-13', 1, 0, 1, 1, 1, '{}'::jsonb, 1, NULL);
+        """,
+            connection,
+            transaction))
+        {
+            previousImport.Parameters.AddWithValue("chain", ids.ChainId);
+            previousImport.Parameters.AddWithValue("store", ids.StoreId);
+            await previousImport.ExecuteNonQueryAsync();
+        }
+
+        var stage = new PriceImportStage();
+        await stage.CreateAsync(
+            connection, transaction, CancellationToken.None);
+
+        // Današnji arhiv sadrži potpuno novi lanac.
+        await using (var newChain = new NpgsqlCommand(
+            """
+        INSERT INTO "PriceImportStage"
+        (
+            "ChainName", "Ekatte", "StoreName",
+            "ProductName", "ProductCode", "Category",
+            "Retail", "Promo"
+        )
+        VALUES
+        (
+            'New Chain_987654321', '12345', 'New Store',
+            'New Product', '200', 1, 5, NULL
+        );
+        """,
+            connection,
+            transaction))
+        {
+            await newChain.ExecuteNonQueryAsync();
+        }
+
+        var completeness = await stage.CheckCompletenessAsync(
+            new DateOnly(2026, 12, 14),
+            connection,
+            transaction,
+            CancellationToken.None);
+
+        Assert.False(completeness.IsComplete);
+        Assert.Equal(1, completeness.Chains);
+        Assert.Equal(1, completeness.Stores);
+        Assert.Equal(1, completeness.StoresNoGeo);
+
+        await transaction.RollbackAsync();
+    }
+
 }
