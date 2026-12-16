@@ -1,0 +1,80 @@
+using Basket.Domain.Interfaces;
+using Basket.Domain.Models;
+using Basket.Infrastructure.Data;
+using Basket.Infrastructure.Data.Entities;
+using Microsoft.EntityFrameworkCore;
+
+namespace Basket.Infrastructure.Repositories;
+
+public sealed class ProductRepository(AppDbContext db) : IProductRepository
+{
+    private const string Pack = "оп";
+
+    public async Task<IReadOnlyList<ChainProduct>> GetAllAsync(CancellationToken ct)
+    {
+        var rows = await db.ChainProducts.AsNoTracking().ToListAsync(ct);
+        return rows.ConvertAll(p => new ChainProduct(
+            p.Id, p.ChainId, p.Code, p.Name, p.Category, p.Gtin, p.Brand, p.Qty, ParseUnit(p.Unit), p.CanonicalId));
+    }
+
+    public async Task SaveMatchesAsync(IReadOnlyList<MatchedGroup> groups, CancellationToken ct)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+
+        var added = groups.Where(g => g.CanonicalId is null).ToDictionary(g => g, g => new CanonicalProductEntity
+        {
+            DisplayName = g.DisplayName,
+            Category = g.Category,
+            Unit = UnitText(g.Unit),
+        });
+        db.CanonicalProducts.AddRange(added.Values);
+        await db.SaveChangesAsync(ct); // номерата са нужни за членовете
+
+        var rows = await db.ChainProducts.Where(p => p.CanonicalId == null).ToDictionaryAsync(p => p.Id, ct);
+        foreach (var group in groups)
+        {
+            var canonicalId = group.CanonicalId ?? added[group].Id;
+            foreach (var member in group.NewMembers)
+            {
+                var row = rows[member.Id];
+                row.Gtin = member.Gtin;
+                row.Brand = member.Brand;
+                row.Qty = member.Qty;
+                row.Unit = member.Unit is { } unit ? UnitText(unit) : null;
+                row.CanonicalId = canonicalId;
+            }
+        }
+        await db.SaveChangesAsync(ct);
+
+        // Единицата на съществуващ общ продукт се сменя само веднъж: от „оп“ с първото разпознато количество.
+        foreach (var byUnit in groups
+            .Where(g => g.CanonicalId is not null && g.Unit != UnitOfMeasure.Pack)
+            .GroupBy(g => UnitText(g.Unit), g => g.CanonicalId!.Value))
+        {
+            var ids = byUnit.ToArray();
+            await db.CanonicalProducts.Where(c => ids.Contains(c.Id) && c.Unit == Pack)
+                .ExecuteUpdateAsync(set => set.SetProperty(c => c.Unit, byUnit.Key), ct);
+        }
+
+        await transaction.CommitAsync(ct);
+    }
+
+    private static string UnitText(UnitOfMeasure unit) => unit switch
+    {
+        UnitOfMeasure.Kg => "кг",
+        UnitOfMeasure.L => "л",
+        UnitOfMeasure.Pc => "бр",
+        _ => Pack,
+    };
+
+    // char(2) допълва „л“ с интервал.
+    private static UnitOfMeasure? ParseUnit(string? text) => text?.TrimEnd() switch
+    {
+        null => null,
+        "кг" => UnitOfMeasure.Kg,
+        "л" => UnitOfMeasure.L,
+        "бр" => UnitOfMeasure.Pc,
+        Pack => UnitOfMeasure.Pack,
+        var other => throw new InvalidOperationException($"Непозната мерна единица: {other}"),
+    };
+}

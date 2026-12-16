@@ -1,3 +1,5 @@
+using Basket.Domain.Models;
+
 namespace Basket.Domain.Interfaces;
 
 // Достъпът до базата е зад репозитории (т. 4.2.1). Реализациите са в Basket.Infrastructure/Repositories.
@@ -5,9 +7,20 @@ namespace Basket.Domain.Interfaces;
 
 public interface IPriceRepository { }
 
-public interface IProductRepository { }
+public interface IProductRepository
+{
+    Task<IReadOnlyList<ChainProduct>> GetAllAsync(CancellationToken ct);
 
-public interface IMatchReviewRepository { }
+    /// <summary>Записва общите продукти и новите им членове в една транзакция.</summary>
+    Task SaveMatchesAsync(IReadOnlyList<MatchedGroup> groups, CancellationToken ct);
+}
+
+public interface IMatchReviewRepository
+{
+    Task<IReadOnlyList<MatchReview>> GetAllAsync(CancellationToken ct);
+
+    Task AddAsync(IReadOnlyList<MatchReview> reviews, CancellationToken ct);
+}
 
 public interface IImportRunRepository { }
 
