@@ -208,4 +208,57 @@ public class MatchPlannerTests
         Assert.Empty(PlanAfterChange(products, new MatchReview(1, 2, 0.7m, MatchReviewStatus.Confirmed)).Groups);
         Assert.Single(PlanAfterChange(products, new MatchReview(1, 2, 0.7m, MatchReviewStatus.Pending)).Groups);
     }
+
+    private const string Mango = "ЧАЙ АХМАД МАНГО 20Х2ГР";
+    private const string Melon = "ЧАЙ АХМАД ПЪПЕШ 20Х2ГР";
+
+    [Fact]
+    public void Similar_names_with_different_words_go_to_review_and_are_not_merged()
+    {
+        var plan = MatchPlanner.Plan([New(1, Mango), New(2, Melon)], [], new BrandDictionary(["Ахмад"]), new Dictionary<int, short>());
+
+        Assert.Equal(2, plan.Groups.Count);
+        var review = Assert.Single(plan.NewReviews);
+        Assert.Equal((1, 2, MatchReviewStatus.Pending), (review.ProductAId, review.ProductBId, review.Status));
+        Assert.True(review.Sim >= ProductSimilarity.MergeThreshold);
+    }
+
+    [Fact]
+    public void Different_words_do_not_stop_the_same_barcode_or_a_confirmed_pair()
+    {
+        Assert.Single(Plan([New(1, Mango, GtinA), New(2, Melon, GtinA)]).Groups);
+        Assert.Single(Plan([New(1, Mango), New(2, Melon)], new MatchReview(1, 2, 0.8m, MatchReviewStatus.Confirmed)).Groups);
+    }
+
+    // Общото име е близо и до двата вкуса, но те не бива да се съберат през него.
+    [Fact]
+    public void Different_words_are_checked_against_every_member_of_the_group()
+    {
+        ChainProduct[] products = [New(1, "ЧАЙ АХМАД 20Х2ГР"), New(2, Mango), New(3, Melon)];
+        MatchPlan PlanWith(params MatchReview[] reviews)
+            => MatchPlanner.Plan(products, reviews, new BrandDictionary(["Ахмад"]), new Dictionary<int, short>());
+
+        var plan = PlanWith();
+        Assert.Equal([[1, 2], [3]], plan.Groups.Select(MemberIds));
+        Assert.Equal(3, Assert.Single(plan.NewReviews).ProductBId);
+
+        // Решението на администратора има предимство (FR-10).
+        Assert.Single(PlanWith(new MatchReview(1, 3, 0.8m, MatchReviewStatus.Confirmed)).Groups);
+    }
+
+    [Fact]
+    public void Only_the_closest_uncertain_pair_of_a_new_product_is_queued()
+    {
+        var plan = Plan([Matched(1, 70, "абвгдежклм"), Matched(2, 80, "абвгдежзлм"), Matched(3, 90, "абвгдежзлн"), New(4, "абвгдежзик")]);
+
+        // Продукти 2 и 3 са еднакво близо: взема се по-старият.
+        Assert.Equal(new MatchReview(2, 4, 0.64m, MatchReviewStatus.Pending), Assert.Single(plan.NewReviews));
+    }
+
+    // Прекъснат запис оставя продукта нов, а двойката му вече е в опашката.
+    [Fact]
+    public void Next_closest_pair_is_not_queued_when_the_closest_one_is_waiting()
+        => Assert.Empty(Plan(
+            [Matched(1, 70, "абвгдежзлм"), Matched(2, 80, "абвгдежзлн"), New(3, "абвгдежзик")],
+            new MatchReview(1, 3, 0.64m, MatchReviewStatus.Pending)).NewReviews);
 }
