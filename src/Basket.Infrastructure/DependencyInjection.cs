@@ -35,6 +35,7 @@ public static class DependencyInjection
 
         services.AddScoped<IProductRepository, ProductRepository>();
         services.AddScoped<IMatchReviewRepository, MatchReviewRepository>();
+        services.AddScoped<IShoppingListRepository, ShoppingListRepository>();
         services.AddSingleton(_ => new BrandDictionary(
             File.ReadLines(Path.Combine(AppContext.BaseDirectory, "StaticData", "brands.txt"))));
         services.AddScoped<IProductMatcher, ProductMatcher>();
