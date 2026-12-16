@@ -31,6 +31,22 @@ public static class DependencyInjection
         services.AddScoped<PriceImportStage>();
         services.AddScoped<IPriceImporter, PriceImporter>();
 
+        // Nominatim и Overpass (т. 4.3). Двете опашки към Nominatim делят една NominatimGate.
+        services.AddSingleton<NominatimGate>();
+        services.AddHttpClient<INominatimClient, NominatimClient>(client =>
+        {
+            client.BaseAddress = new Uri(config["Nominatim:BaseUrl"] ?? "https://nominatim.openstreetmap.org/");
+            client.DefaultRequestHeaders.UserAgent.ParseAdd(config["Nominatim:UserAgent"] ?? "OptimalnaKolichka/1.0");
+            client.DefaultRequestHeaders.AcceptLanguage.ParseAdd("bg");
+            client.Timeout = TimeSpan.FromSeconds(10);
+        });
+        services.AddHttpClient<IOverpassClient, OverpassClient>(client =>
+        {
+            client.BaseAddress = new Uri(config["Overpass:BaseUrl"] ?? "https://overpass-api.de/");
+            client.DefaultRequestHeaders.UserAgent.ParseAdd(config["Nominatim:UserAgent"] ?? "OptimalnaKolichka/1.0");
+            client.Timeout = TimeSpan.FromSeconds(30);
+        });
+
         services.AddSingleton<StoreLocator>();
         services.AddSingleton<IStoreLocator>(sp => sp.GetRequiredService<StoreLocator>());
         return services;
