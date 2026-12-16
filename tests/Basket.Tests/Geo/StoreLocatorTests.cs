@@ -15,7 +15,7 @@ public class StoreLocatorTests
 
     private static StoreLocator CreateLocator(params GridStore[] stores)
     {
-        var locator = new StoreLocator(Mock.Of<IServiceScopeFactory>());
+        var locator = new StoreLocator(Mock.Of<IServiceScopeFactory>(), new StoreGeocodingQueue());
         locator.Load(stores);
         return locator;
     }
@@ -136,5 +136,48 @@ public class StoreLocatorTests
         var locator = CreateLocator(Store(1, 1, 1));
 
         Assert.Throws<ArgumentOutOfRangeException>(() => locator.FindCandidates(Origin, 0));
+    }
+
+    [Fact]
+    public void StoresWithin_ReturnsAllStoresInRadius_WithoutTheLimitOf30()
+    {
+        var stores = Enumerable.Range(1, 40).Select(i => Store(i, i % 3, 0.05 * i)).ToArray();
+        var locator = CreateLocator(stores);
+
+        var result = locator.StoresWithin(Origin, 5);
+
+        Assert.Equal(40, result.Count);
+        Assert.Equal(result.OrderBy(s => s.DistanceKm).Select(s => s.StoreId), result.Select(s => s.StoreId));
+    }
+
+    [Fact]
+    public void StoresWithin_LeavesOutStoresBeyondRoadRadius()
+    {
+        var locator = CreateLocator(Store(1, 1, 1), Store(2, 1, 3.9));
+
+        Assert.Equal([1], locator.StoresWithin(Origin, 5).Select(s => s.StoreId));
+    }
+
+    [Fact]
+    public void FindCandidates_FindsStoreAtTheEastEdgeNorthOfOrigin()
+    {
+        // Обект на изток и малко на север, на самия край на радиуса: дължината се покрива с косинуса на по-северната ширина.
+        var origin = new GeoPoint(42.6999, 23.3499);
+        var store = new GeoPoint(42.7300, 23.4380);
+        var radius = GeoDistance.RoadKm(origin, store) + 0.001;
+        var locator = CreateLocator(new GridStore(1, 1, "A", "a", store));
+
+        Assert.Single(locator.FindCandidates(origin, radius).Stores);
+    }
+
+    [Fact]
+    public void FindCandidates_StoreThatIsBothForcedAndInRadius_CountsOnce()
+    {
+        // Три обекта на една верига, max = 3, единият е и задължителен: влизат и трите.
+        var locator = CreateLocator(Store(1, 1, 1), Store(2, 1, 2), Store(3, 1, 3));
+
+        var result = locator.FindCandidates(Origin, 5, mustInclude: [3], max: 3);
+
+        Assert.Equal([1, 2, 3], result.Stores.Select(s => s.StoreId));
     }
 }

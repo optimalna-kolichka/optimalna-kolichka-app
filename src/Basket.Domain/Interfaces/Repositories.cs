@@ -51,7 +51,30 @@ public interface IImportRunRepository { }
 
 public interface IPromoRepository { }
 
-public interface IStoreRepository { }
+/// <summary>Обектите и кешът на адресите (т. 4.1.2, т. 5.1: Stores, GeocodeCache).</summary>
+public interface IStoreRepository
+{
+    /// <summary>Номерата на обектите с GeoStatus = 0 („чака“).</summary>
+    Task<IReadOnlyList<int>> GetPendingStoreIdsAsync(CancellationToken ct);
+
+    /// <summary>Данните на обекта, нужни за геокодирането; null, ако обектът не съществува.</summary>
+    Task<StoreGeoTask?> GetGeoTaskAsync(int storeId, CancellationToken ct);
+
+    /// <summary>Записва резултата от геокодирането на обекта.</summary>
+    Task SetGeoResultAsync(int storeId, GeoStatus status, GeoPoint? location, CancellationToken ct);
+
+    /// <summary>Обектите за административния отчет (FR-27), по желание само с даден GeoStatus.</summary>
+    Task<IReadOnlyList<StoreAdminRow>> ListStoresAsync(GeoStatus? status, CancellationToken ct);
+
+    /// <summary>Запис от GeocodeCache, по-нов от <paramref name="notBefore"/>; null, ако няма такъв.</summary>
+    Task<CachedAddress?> GetCachedAddressAsync(string query, DateTimeOffset notBefore, CancellationToken ct);
+
+    /// <summary>Записва или подменя адреса в GeocodeCache; location = null значи „ненамерен“.</summary>
+    Task CacheAddressAsync(string query, GeoPoint? location, DateTimeOffset createdAt, CancellationToken ct);
+
+    /// <summary>Изтрива адресите, записани преди <paramref name="before"/> (30 дни, т. 5.1).</summary>
+    Task<int> DeleteCachedAddressesAsync(DateTimeOffset before, CancellationToken ct);
+}
 
 public interface IShoppingListRepository
 {

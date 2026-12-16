@@ -17,3 +17,19 @@ public record CandidateStore(
 /// (индекс 0 е изходната точка, индекс s + 1 е s-тият кандидат), т. 4.1.2.
 /// </summary>
 public record CandidateSet(GeoPoint Origin, IReadOnlyList<CandidateStore> Stores, DistanceMatrix Distances);
+
+/// <summary>Обект за геокодиране: адресът е полето „Търговски обект“ от КЗП (FR-05).</summary>
+public record StoreGeoTask(int StoreId, string ChainName, string KzpObjectName, string Ekatte);
+
+/// <summary>Ред от административния отчет за обектите (FR-27).</summary>
+public record StoreAdminRow(
+    int Id,
+    string Chain,
+    string KzpObjectName,
+    string Ekatte,
+    GeoStatus GeoStatus,
+    double? Lat,
+    double? Lon);
+
+/// <summary>Запис от GeocodeCache; Location = null значи, че адресът не е намерен.</summary>
+public record CachedAddress(string Query, GeoPoint? Location, DateTimeOffset CreatedAt);

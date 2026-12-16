@@ -8,7 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Basket.Infrastructure.Geo;
 
 /// <summary>Геокодиране и кандидат-магазини (FR-05, FR-06, т. 4.1.2).</summary>
-public sealed class StoreLocator(IServiceScopeFactory scopeFactory) : IStoreLocator
+public sealed class StoreLocator(IServiceScopeFactory scopeFactory, StoreGeocodingQueue queue) : IStoreLocator
 {
     private StoreGrid _grid = StoreGrid.Empty;
 
@@ -31,7 +31,10 @@ public sealed class StoreLocator(IServiceScopeFactory scopeFactory) : IStoreLoca
             from s in db.Stores.AsNoTracking()
             join c in db.Chains.AsNoTracking() on s.ChainId equals c.Id
             where s.GeoStatus == GeoStatus.Found && !c.IsTest && s.Lat != null && s.Lon != null
-            select new GridStore(s.Id, c.Id, c.Name, s.Address, new GeoPoint(s.Lat!.Value, s.Lon!.Value))
+            select new GridStore(
+                s.Id, c.Id, c.Name,
+                s.Address != "" ? s.Address : s.KzpObjectName,
+                new GeoPoint(s.Lat!.Value, s.Lon!.Value))
         ).ToListAsync(ct);
 
         Load(stores);
@@ -83,12 +86,42 @@ public sealed class StoreLocator(IServiceScopeFactory scopeFactory) : IStoreLoca
         return new DistanceMatrix(km);
     }
 
-    // Геокодирането (Nominatim, Overpass, GeocodeCache) е следващата стъпка на задача #8.
-    public Task<GeoPoint?> ResolveAddressAsync(string query, CancellationToken ct)
-        => throw new NotImplementedException();
+    /// <summary>Всички обекти с d ≤ R, по разстояние (за картата, GET /api/stores), без ограничението до 30.</summary>
+    public IReadOnlyList<CandidateStore> StoresWithin(GeoPoint origin, double radiusKm)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(radiusKm);
 
+        return Volatile.Read(ref _grid)
+            .Around(origin, radiusKm / OptimizationDefaults.DetourFactor)
+            .Select(s => ToCandidate(s, origin))
+            .Where(c => c.DistanceKm <= radiusKm)
+            .OrderBy(c => c.DistanceKm)
+            .ThenBy(c => c.StoreId)
+            .ToList();
+    }
+
+    /// <summary>Адресът на потребителя: статичен списък, GeocodeCache, приоритетна опашка към Nominatim.</summary>
+    public async Task<GeoPoint?> ResolveAddressAsync(string query, CancellationToken ct)
+    {
+        await using var scope = scopeFactory.CreateAsyncScope();
+        var hit = await scope.ServiceProvider.GetRequiredService<AddressResolver>().ResolveAsync(query, ct);
+        return hit?.Location;
+    }
+
+    /// <summary>
+    /// Вика се след вноса: поставя всички обекти „чака“ във фоновата опашка и връща веднага, без да чака
+    /// геокодирането (т. 4.1.2). Връща броя на добавените обекти.
+    /// </summary>
     public Task<int> GeocodePendingStoresAsync(CancellationToken ct)
-        => throw new NotImplementedException();
+        => EnqueuePendingAsync(includeDeferred: true, ct);
+
+    /// <summary>Поставя чакащите обекти в опашката; без includeDeferred пропуска отложените до следващия внос.</summary>
+    public async Task<int> EnqueuePendingAsync(bool includeDeferred, CancellationToken ct)
+    {
+        await using var scope = scopeFactory.CreateAsyncScope();
+        var ids = await scope.ServiceProvider.GetRequiredService<IStoreRepository>().GetPendingStoreIdsAsync(ct);
+        return ids.Count(id => queue.Enqueue(id, includeDeferred));
+    }
 
     private static CandidateStore ToCandidate(GridStore s, GeoPoint origin)
         => new(s.StoreId, s.ChainId, s.Chain, s.Address, s.Location, GeoDistance.RoadKm(origin, s.Location));
