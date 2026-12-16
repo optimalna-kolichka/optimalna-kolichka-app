@@ -115,6 +115,7 @@ public sealed class PriceImportStage
         }
     }
 
+
     public async Task<ImportCompleteness> CheckCompletenessAsync(
         DateOnly day,
         NpgsqlConnection connection,
@@ -122,42 +123,79 @@ public sealed class PriceImportStage
         CancellationToken ct)
     {
         const string sql = """
-            SELECT
-                (SELECT COUNT(DISTINCT RIGHT("ChainName", 9))::integer
-                 FROM "PriceImportStage"),
-
-                (SELECT COUNT(*)::integer
-                 FROM
-                 (
-                     SELECT DISTINCT
-                         "ChainName", "Ekatte", "StoreName"
-                     FROM "PriceImportStage"
-                 ) stores),
-
-                (SELECT COUNT(DISTINCT store."Id")::integer
-                 FROM "PriceImportStage" stage
-                 JOIN "Chains" chain
-                   ON RIGHT(chain."Name", 9) = RIGHT(stage."ChainName", 9)
-                 JOIN "Stores" store
-                   ON store."ChainId" = chain."Id"
-                  AND store."Ekatte" = stage."Ekatte"
-                  AND store."KzpObjectName" = stage."StoreName"
-                 WHERE store."GeoStatus" = 0),
-
-                (SELECT COUNT(*)::integer
-                 FROM "ImportRuns"
-                 WHERE "Day" = @previousDay),
-
-                (SELECT "Chains"
-                 FROM "ImportRuns"
-                 WHERE "Day" = @previousDay),
-
-                (SELECT "Stores"
-                 FROM "ImportRuns"
-                 WHERE "Day" = @previousDay);
-            """;
-
+WITH stage_chains AS
+(
+    SELECT DISTINCT RIGHT("ChainName", 9) AS "ChainKey"
+    FROM "PriceImportStage"
+),
+previous_chains AS
+(
+    SELECT DISTINCT RIGHT(c."Name", 9) AS "ChainKey"
+    FROM "ChainImportDays" cid
+    JOIN "Chains" c ON c."Id" = cid."ChainId"
+    WHERE cid."Day" = @previousDay
+),
+stage_stores AS
+(
+    SELECT DISTINCT
+        RIGHT("ChainName", 9) AS "ChainKey",
+        BTRIM("Ekatte"::text) AS "Ekatte",
+        BTRIM("StoreName") AS "StoreName"
+    FROM "PriceImportStage"
+),
+previous_stores AS
+(
+    SELECT DISTINCT
+        RIGHT(c."Name", 9) AS "ChainKey",
+        BTRIM(st."Ekatte"::text) AS "Ekatte",
+        BTRIM(st."KzpObjectName") AS "StoreName"
+    FROM "StoreImportDays" sid
+    JOIN "Stores" st ON st."Id" = sid."StoreId"
+    JOIN "Chains" c ON c."Id" = st."ChainId"
+    WHERE sid."Day" = @previousDay
+)
+SELECT
+    (SELECT COUNT(*)::integer FROM stage_chains),
+    (SELECT COUNT(*)::integer FROM stage_stores),
+    (
+        SELECT COUNT(*)::integer
+        FROM stage_stores ss
+        LEFT JOIN "Chains" c
+          ON RIGHT(c."Name", 9) = ss."ChainKey"
+        LEFT JOIN "Stores" st
+          ON st."ChainId" = c."Id"
+         AND BTRIM(st."Ekatte"::text) = ss."Ekatte"
+         AND BTRIM(st."KzpObjectName") = ss."StoreName"
+        WHERE st."Id" IS NULL OR st."GeoStatus" = 0
+    ),
+    (
+        SELECT COUNT(*)::integer
+        FROM "ImportRuns"
+        WHERE "Day" = @previousDay
+    ),
+    NOT EXISTS
+    (
+        (SELECT "ChainKey" FROM stage_chains
+         EXCEPT
+         SELECT "ChainKey" FROM previous_chains)
+        UNION ALL
+        (SELECT "ChainKey" FROM previous_chains
+         EXCEPT
+         SELECT "ChainKey" FROM stage_chains)
+    ),
+    NOT EXISTS
+    (
+        (SELECT "ChainKey", "Ekatte", "StoreName" FROM stage_stores
+         EXCEPT
+         SELECT "ChainKey", "Ekatte", "StoreName" FROM previous_stores)
+        UNION ALL
+        (SELECT "ChainKey", "Ekatte", "StoreName" FROM previous_stores
+         EXCEPT
+         SELECT "ChainKey", "Ekatte", "StoreName" FROM stage_stores)
+    );
+""";
         await using var command = new NpgsqlCommand(sql, connection, transaction);
+
         command.Parameters.AddWithValue(
             "previousDay",
             NpgsqlDbType.Date,
@@ -171,17 +209,11 @@ public sealed class PriceImportStage
         var storesNoGeo = reader.GetInt32(2);
         var previousRunExists = reader.GetInt32(3);
 
-        var previousChains = reader.IsDBNull(4)
-            ? 0
-            : reader.GetInt32(4);
-
-        var previousStores = reader.IsDBNull(5)
-            ? 0
-            : reader.GetInt32(5);
+        var sameChains = reader.GetBoolean(4);
+        var sameStores = reader.GetBoolean(5);
 
         var isComplete = previousRunExists == 0 ||
-                         (chains == previousChains &&
-                          stores == previousStores);
+                         (sameChains && sameStores);
 
         return new ImportCompleteness(
             chains, stores, storesNoGeo, isComplete);

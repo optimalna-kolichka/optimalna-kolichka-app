@@ -27,3 +27,25 @@ public record MatchRunSummary(int NewProducts, int Merged, int ToReview, int Dis
 
 /// <summary>Резултат от решение на администратора (FR-10). При невъзможно обединяване контролерът връща 409 с причината.</summary>
 public record ReviewDecisionResult(bool Applied, MatchReviewStatus Status, string? ConflictReason);
+
+/// <summary>Двойка от опашката или решение на администратора (MatchReviews); ProductAId &lt; ProductBId.</summary>
+public record MatchReview(int ProductAId, int ProductBId, decimal Sim, MatchReviewStatus Status);
+
+/// <summary>Ред от опашката за администратора (FR-10), с двата продукта един до друг.</summary>
+public record MatchReviewItem(int Id, decimal Sim, string Status, MatchReviewProduct A, MatchReviewProduct B);
+
+public record MatchReviewProduct(int ChainProductId, string Name, string Chain, decimal? Qty, string? Unit);
+
+/// <summary>Общ продукт с новите му членове от едно съпоставяне; CanonicalId е null, когато и той е нов.</summary>
+public record MatchedGroup(
+    int? CanonicalId,
+    string DisplayName,
+    short Category,
+    UnitOfMeasure Unit,
+    IReadOnlyList<ChainProduct> NewMembers);
+
+/// <summary>Какво трябва да се запише след съпоставянето.</summary>
+public record MatchPlan(
+    IReadOnlyList<MatchedGroup> Groups,
+    IReadOnlyList<MatchReview> NewReviews,
+    MatchRunSummary Summary);
