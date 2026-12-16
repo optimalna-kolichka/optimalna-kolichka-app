@@ -3,6 +3,7 @@ using Basket.Domain.Models;
 using Basket.Infrastructure.Data;
 using Basket.Infrastructure.Data.Entities;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 
 namespace Basket.Infrastructure.Repositories;
 
@@ -69,7 +70,7 @@ public sealed class StoreRepository(AppDbContext db) : IStoreRepository
         {
             await db.SaveChangesAsync(ct);
         }
-        catch (DbUpdateException)
+        catch (DbUpdateException e) when (e.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
         {
             // Две заявки за един и същ адрес едновременно: другата вече го е записала.
             db.ChangeTracker.Clear();

@@ -31,7 +31,8 @@ public static class CandidateSelector
         foreach (var c in mustInclude.OrderBy(c => c.DistanceKm).ThenBy(c => c.StoreId))
             Take(c);
 
-        if (byDistance.Count + selected.Count > max)
+        // Задължителен обект, който е и в радиуса, се брои веднъж.
+        if (selected.Count + byDistance.Count(c => !taken.Contains(c.StoreId)) > max)
         {
             // Първо най-близкият обект на всяка верига (при повече от max вериги, най-близките такива).
             foreach (var nearestOfChain in byDistance.GroupBy(c => c.ChainId).Select(g => g.First())

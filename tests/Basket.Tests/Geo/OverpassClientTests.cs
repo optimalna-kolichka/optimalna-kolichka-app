@@ -68,4 +68,17 @@ public class OverpassClientTests
 
         Assert.Empty(OverpassClient.Parse(json.RootElement));
     }
+
+    [Fact]
+    public async Task FindBrandStoresAsync_Throws_WhenOverpassReportsRuntimeError()
+    {
+        // Overpass връща 200 с remark при таймаут: обектът трябва да остане „чака“, а не „ненамерен“.
+        var (client, _) = Create(HttpStatusCode.OK, """
+            { "elements": [ { "type": "node", "id": 1, "lat": 42.70, "lon": 23.30 } ],
+              "remark": "runtime error: Query timed out in \"query\" at line 2 after 25 seconds." }
+            """);
+
+        await Assert.ThrowsAsync<GeocodingUnavailableException>(
+            () => client.FindBrandStoresAsync("Lidl", Area, CancellationToken.None));
+    }
 }

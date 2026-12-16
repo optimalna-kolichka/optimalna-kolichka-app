@@ -7,26 +7,26 @@ namespace Basket.Tests.Geo;
 public class NominatimGateTests
 {
     [Fact]
-    public async Task WaitAsync_KeepsTheIntervalBetweenRequests()
+    public async Task EnterAsync_KeepsTheIntervalBetweenRequests()
     {
         var gate = new NominatimGate(TimeSpan.FromMilliseconds(200));
         var watch = Stopwatch.StartNew();
 
-        await gate.WaitAsync(GeocodeQueue.Background, CancellationToken.None);
-        await gate.WaitAsync(GeocodeQueue.Background, CancellationToken.None);
-        await gate.WaitAsync(GeocodeQueue.Priority, CancellationToken.None);
+        (await gate.EnterAsync(GeocodeQueue.Background, CancellationToken.None)).Dispose();
+        (await gate.EnterAsync(GeocodeQueue.Background, CancellationToken.None)).Dispose();
+        (await gate.EnterAsync(GeocodeQueue.Priority, CancellationToken.None)).Dispose();
 
         // Три заявки: първата веднага, следващите две през поне 200 ms.
         Assert.True(watch.ElapsedMilliseconds >= 390, $"Изминаха само {watch.ElapsedMilliseconds} ms.");
     }
 
     [Fact]
-    public async Task WaitAsync_LetsPriorityRequestGoBeforeWaitingBackgroundRequest()
+    public async Task EnterAsync_LetsPriorityRequestGoBeforeWaitingBackgroundRequest()
     {
         var gate = new NominatimGate(TimeSpan.FromMilliseconds(150));
         var order = new List<string>();
 
-        await gate.WaitAsync(GeocodeQueue.Background, CancellationToken.None);
+        (await gate.EnterAsync(GeocodeQueue.Background, CancellationToken.None)).Dispose();
 
         // Първата фонова заема вратата и чака интервала, втората фонова чака зад нея.
         var first = Run(GeocodeQueue.Background, "background-1");
@@ -41,23 +41,38 @@ public class NominatimGateTests
 
         async Task Run(GeocodeQueue queue, string name)
         {
-            await gate.WaitAsync(queue, CancellationToken.None);
-            lock (order) order.Add(name);
+            using (await gate.EnterAsync(queue, CancellationToken.None))
+                lock (order) order.Add(name);
         }
     }
 
     [Fact]
-    public async Task WaitAsync_StopsWaiting_WhenCancelled()
+    public async Task EnterAsync_StopsWaiting_WhenCancelled()
     {
         var gate = new NominatimGate(TimeSpan.FromMilliseconds(300));
-        await gate.WaitAsync(GeocodeQueue.Background, CancellationToken.None);
+        (await gate.EnterAsync(GeocodeQueue.Background, CancellationToken.None)).Dispose();
         using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(50));
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
-            () => gate.WaitAsync(GeocodeQueue.Priority, cts.Token));
+            () => gate.EnterAsync(GeocodeQueue.Priority, cts.Token));
 
         // Вратата не остава заключена след отказа: следващата заявка минава след интервала.
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(2));
-        await gate.WaitAsync(GeocodeQueue.Background, limit.Token);
+        (await gate.EnterAsync(GeocodeQueue.Background, limit.Token)).Dispose();
+    }
+
+    [Fact]
+    public async Task EnterAsync_AllowsOnlyOneRequestAtATime()
+    {
+        var gate = new NominatimGate(TimeSpan.Zero);
+        var first = await gate.EnterAsync(GeocodeQueue.Background, CancellationToken.None);
+
+        // Докато първата заявка не е свършила, втората чака, дори без интервал.
+        var second = gate.EnterAsync(GeocodeQueue.Priority, CancellationToken.None);
+        await Task.Delay(100);
+        Assert.False(second.IsCompleted);
+
+        first.Dispose();
+        (await second).Dispose();
     }
 }

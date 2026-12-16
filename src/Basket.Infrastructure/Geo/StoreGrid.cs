@@ -42,7 +42,9 @@ public sealed class StoreGrid
     public IEnumerable<GridStore> Around(GeoPoint origin, double radiusKm)
     {
         var latSpan = radiusKm / KmPerDegreeLat;
-        var cosLat = Math.Max(0.01, Math.Cos(origin.Lat * Math.PI / 180.0));
+        // Градусът дължина е най-къс на най-отдалечената от екватора ширина в кръга, затова косинусът се взема там.
+        var farLat = Math.Min(89.9, Math.Abs(origin.Lat) + latSpan);
+        var cosLat = Math.Max(0.01, Math.Cos(farLat * Math.PI / 180.0));
         var lonSpan = radiusKm / (KmPerDegreeLat * cosLat);
 
         var (minRow, minCol) = CellOf(new GeoPoint(origin.Lat - latSpan, origin.Lon - lonSpan));

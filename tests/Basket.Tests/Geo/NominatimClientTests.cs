@@ -89,4 +89,13 @@ public class NominatimClientTests
         Assert.Equal("Труд", place!.Settlement);
         Assert.Null(place.BoundingBox);
     }
+
+    [Fact]
+    public async Task SearchAsync_Throws_WhenResponseIsNotJson()
+    {
+        var (client, _) = Create(HttpStatusCode.OK, "<html>Bad gateway</html>");
+
+        await Assert.ThrowsAsync<GeocodingUnavailableException>(
+            () => client.SearchAsync("София", GeocodeQueue.Priority, CancellationToken.None));
+    }
 }

@@ -8,14 +8,14 @@ namespace Basket.Infrastructure.ExternalClients;
 
 /// <summary>
 /// OSM Nominatim (т. 4.3): само България, User-Agent от Nominatim__UserAgent, таймаут 10 s.
-/// Всяка заявка първо минава през NominatimGate (1 заявка/с за двете опашки).
+/// Всяка заявка минава през NominatimGate: една наведнъж и 1 s пауза, общо за двете опашки.
 /// </summary>
 public sealed class NominatimClient(HttpClient http, NominatimGate gate) : INominatimClient
 {
     public async Task<NominatimPlace?> SearchAsync(string query, GeocodeQueue queue, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(query);
-        await gate.WaitAsync(queue, ct);
+        using var turn = await gate.EnterAsync(queue, ct);
 
         var url = "search?q=" + Uri.EscapeDataString(query)
                   + "&format=jsonv2&countrycodes=bg&limit=1&addressdetails=1";
@@ -39,9 +39,16 @@ public sealed class NominatimClient(HttpClient http, NominatimGate gate) : INomi
             if (!response.IsSuccessStatusCode)
                 throw new GeocodingUnavailableException($"Nominatim върна HTTP {(int)response.StatusCode}.");
 
-            await using var body = await response.Content.ReadAsStreamAsync(ct);
-            using var json = await JsonDocument.ParseAsync(body, cancellationToken: ct);
-            return Parse(json.RootElement);
+            try
+            {
+                await using var body = await response.Content.ReadAsStreamAsync(ct);
+                using var json = await JsonDocument.ParseAsync(body, cancellationToken: ct);
+                return Parse(json.RootElement);
+            }
+            catch (Exception e) when (e is JsonException or FormatException or InvalidOperationException or KeyNotFoundException)
+            {
+                throw new GeocodingUnavailableException("Nominatim върна неразбираем отговор.", e);
+            }
         }
     }
 

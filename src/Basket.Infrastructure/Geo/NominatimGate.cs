@@ -4,20 +4,23 @@ using Basket.Domain.Models;
 namespace Basket.Infrastructure.Geo;
 
 /// <summary>
-/// Общият интервал между заявките към Nominatim (1 s по правилата на OSM, т. 4.3).
+/// Една заявка към Nominatim наведнъж и поне 1 s между края на една и началото на следващата (правилата на OSM, т. 4.3).
 /// Двете опашки минават през една врата: фоновата заявка чака, докато има чакаща приоритетна.
 /// </summary>
 public sealed class NominatimGate(TimeSpan interval)
 {
     private readonly SemaphoreSlim _turn = new(1, 1);
     private int _priorityWaiting;
-    private long _lastStart;
-    private bool _started;
+    private long _lastEnd;
+    private bool _used;
 
     public NominatimGate() : this(TimeSpan.FromSeconds(1)) { }
 
-    /// <summary>Връща, когато е редът на заявката и е минал интервалът от предишната.</summary>
-    public async Task WaitAsync(GeocodeQueue queue, CancellationToken ct)
+    /// <summary>
+    /// Връща, когато е редът на заявката и е минал интервалът от края на предишната.
+    /// Редът се пази, докато върнатият обект не се освободи (след отговора).
+    /// </summary>
+    public async Task<IDisposable> EnterAsync(GeocodeQueue queue, CancellationToken ct)
     {
         var priority = queue == GeocodeQueue.Priority;
         if (priority)
@@ -44,19 +47,37 @@ public sealed class NominatimGate(TimeSpan interval)
 
         try
         {
-            if (_started)
+            if (_used)
             {
-                var wait = interval - Stopwatch.GetElapsedTime(_lastStart);
+                var wait = interval - Stopwatch.GetElapsedTime(_lastEnd);
                 if (wait > TimeSpan.Zero)
                     await Task.Delay(wait, ct);
             }
-
-            _lastStart = Stopwatch.GetTimestamp();
-            _started = true;
         }
-        finally
+        catch
         {
             _turn.Release();
+            throw;
+        }
+
+        return new Turn(this);
+    }
+
+    private void Leave()
+    {
+        _lastEnd = Stopwatch.GetTimestamp();
+        _used = true;
+        _turn.Release();
+    }
+
+    private sealed class Turn(NominatimGate gate) : IDisposable
+    {
+        private int _done;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _done, 1) == 0)
+                gate.Leave();
         }
     }
 }

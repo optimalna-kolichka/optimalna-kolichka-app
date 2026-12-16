@@ -48,8 +48,17 @@ public class AdminController : ControllerBase
         => Problem(title: title, statusCode: status,
             extensions: new Dictionary<string, object?> { ["errorCode"] = errorCode });
 
-    [HttpGet("stores")] public IActionResult Stores([FromQuery] GeoStatus? geoStatus)
-        => StatusCode(StatusCodes.Status501NotImplemented);
+    // Обектите по GeoStatus (0 чака, 1 намерен, 2 ненамерен), например обектите без координати (FR-05, FR-27).
+    [HttpGet("stores")]
+    public async Task<IActionResult> Stores(
+        [FromQuery] GeoStatus? geoStatus, [FromServices] IStoreRepository stores, CancellationToken ct)
+    {
+        if (geoStatus is { } status && !Enum.IsDefined(status))
+            return Error(StatusCodes.Status400BadRequest, "INVALID_GEO_STATUS",
+                "geoStatus трябва да е 0 (чака), 1 (намерен) или 2 (ненамерен).");
+
+        return Ok(await stores.ListStoresAsync(geoStatus, ct));
+    }
     [HttpPut("settings/fuel-price")] public IActionResult FuelPrice([FromBody] object body)
         => StatusCode(StatusCodes.Status501NotImplemented);
 }

@@ -37,9 +37,16 @@ public sealed class OverpassClient(HttpClient http) : IOverpassClient
             if (!response.IsSuccessStatusCode)
                 throw new GeocodingUnavailableException($"Overpass върна HTTP {(int)response.StatusCode}.");
 
-            await using var body = await response.Content.ReadAsStreamAsync(ct);
-            using var json = await JsonDocument.ParseAsync(body, cancellationToken: ct);
-            return Parse(json.RootElement);
+            try
+            {
+                await using var body = await response.Content.ReadAsStreamAsync(ct);
+                using var json = await JsonDocument.ParseAsync(body, cancellationToken: ct);
+                return Parse(json.RootElement);
+            }
+            catch (Exception e) when (e is JsonException or InvalidOperationException or KeyNotFoundException)
+            {
+                throw new GeocodingUnavailableException("Overpass върна неразбираем отговор.", e);
+            }
         }
     }
 
@@ -57,9 +64,15 @@ public sealed class OverpassClient(HttpClient http) : IOverpassClient
             """;
     }
 
-    /// <summary>Точката е lat/lon за node и center за way и relation.</summary>
+    /// <summary>
+    /// Точката е lat/lon за node и center за way и relation. При таймаут или липса на памет Overpass връща
+    /// HTTP 200 с поле remark и непълен списък: това е отказ, а не отговор.
+    /// </summary>
     public static IReadOnlyList<GeoPoint> Parse(JsonElement root)
     {
+        if (root.TryGetProperty("remark", out var remark))
+            throw new GeocodingUnavailableException($"Overpass не довърши заявката: {remark.GetString()}");
+
         if (!root.TryGetProperty("elements", out var elements) || elements.ValueKind != JsonValueKind.Array)
             return [];
 

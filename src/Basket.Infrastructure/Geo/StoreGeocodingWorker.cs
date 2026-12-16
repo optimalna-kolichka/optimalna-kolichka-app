@@ -27,7 +27,7 @@ public sealed class StoreGeocodingWorker(
             await locator.ReloadAsync(ct);
             await DeleteExpiredAddressesAsync(ct);
             await locator.EnqueuePendingAsync(includeDeferred: true, ct);
-        }, "стартиране");
+        }, "стартиране", ct);
 
         var lastReload = time.GetUtcNow();
         var changed = false;
@@ -46,7 +46,7 @@ public sealed class StoreGeocodingWorker(
 
             if (storeId is null)
             {
-                await RunSafeAsync(() => locator.EnqueuePendingAsync(includeDeferred: false, ct), "проверка за нови обекти");
+                await RunSafeAsync(() => locator.EnqueuePendingAsync(includeDeferred: false, ct), "проверка за нови обекти", ct);
                 continue;
             }
 
@@ -55,7 +55,7 @@ public sealed class StoreGeocodingWorker(
             var due = queue.Count == 0 || time.GetUtcNow() - lastReload >= RefreshInterval;
             if (changed && due)
             {
-                await RunSafeAsync(() => locator.ReloadAsync(ct), "обновяване на решетката");
+                await RunSafeAsync(() => locator.ReloadAsync(ct), "обновяване на решетката", ct);
                 lastReload = time.GetUtcNow();
                 changed = false;
             }
@@ -105,13 +105,14 @@ public sealed class StoreGeocodingWorker(
         await repository.DeleteCachedAddressesAsync(time.GetUtcNow() - AddressResolver.CacheLifetime, ct);
     }
 
-    private async Task RunSafeAsync(Func<Task> action, string step)
+    // Грешка в една стъпка не спира фоновия процес (и с него приложението); спира го само изключването.
+    private async Task RunSafeAsync(Func<Task> action, string step, CancellationToken ct)
     {
         try
         {
             await action();
         }
-        catch (Exception e) when (e is not OperationCanceledException)
+        catch (Exception e) when (!ct.IsCancellationRequested)
         {
             log.LogError(e, "Геокодиране на обектите, стъпка „{Step}“.", step);
         }
