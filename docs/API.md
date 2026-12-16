@@ -15,7 +15,7 @@
 | `GET, POST /api/lists`; `GET, PUT, DELETE /api/lists/{id}` | Вход; собственик или член | PUT: `{ name, items, version }` | `{ id, name, items, members, version }` | 400 невалидни позиции; 404 без право; 409 `{ current }`; 403 DELETE от член |
 | `POST /api/lists/{id}/members`; `DELETE /api/lists/{id}/members/{userId}` | Собственик (DELETE: собственикът или самият член) | `{ userName }` | `{ members }` | 403 член, който не е собственик; 404 чужд списък или непознат потребител |
 | `POST /api/auth/register`, `/login`, `/logout` | Всички (login: до 5 опита/мин) | register: `{ userName, email, password }`; login: `{ userName, password }`; logout: – | 204 и cookie на сесията | 400 слаба парола или зает потребител; 401 грешен вход; 429 |
-| `/api/admin/*` | Роля Admin | `GET imports?from&to`; `GET match-reviews?status`; `POST match-reviews/{id}`; `GET stores?geoStatus`; `PUT settings/fuel-price` | Отчет за вноса, опашка, обекти без координати, настройка | 400 невалидна стойност; 409 обединяването е невъзможно (с причината) |
+| `/api/admin/*` | Роля Admin | `GET imports?from&to`; `GET match-reviews?status` (до 200 двойки, най-сходните първи: `[ { id, sim, status, a, b } ]`, като `a` и `b` са `{ chainProductId, name, chain, qty, unit }`); `POST match-reviews/{id}` с `{ confirm }` → `{ status }`; `GET stores?geoStatus`; `PUT settings/fuel-price` | Отчет за вноса, опашка, обекти без координати, настройка | 400 невалидна стойност; 409 обединяването е невъзможно (с причината) |
 
 ## Отговор 422 при невъзможна кошница
 

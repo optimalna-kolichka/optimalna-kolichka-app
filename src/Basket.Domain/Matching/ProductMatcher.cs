@@ -22,6 +22,48 @@ public sealed class ProductMatcher(
         return plan.Summary;
     }
 
-    public Task<ReviewDecisionResult> DecideReviewAsync(int reviewId, bool confirm, string adminId, CancellationToken ct)
-        => throw new NotImplementedException("FR-10 идва със следващата част на #10.");
+    /// <exception cref="KeyNotFoundException">Няма такава двойка.</exception>
+    public async Task<ReviewDecisionResult> DecideReviewAsync(
+        int reviewId, bool confirm, string adminId, CancellationToken ct)
+    {
+        var review = await reviews.FindAsync(reviewId, ct) ?? throw new KeyNotFoundException();
+        if (review.Status != MatchReviewStatus.Pending)
+            return Refuse(review.Status, AlreadyDecided);
+
+        var members = await products.GetGroupsOfAsync(review.ProductAId, review.ProductBId, ct);
+        var groupA = members.Single(p => p.Id == review.ProductAId).CanonicalId;
+        var groupB = members.Single(p => p.Id == review.ProductBId).CanonicalId;
+        if (groupA is null || groupB is null)
+            return Refuse(review.Status, "Продуктите още не са съпоставени.");
+
+        (int Keep, int Remove)? merge = null;
+        if (!confirm && groupA == groupB)
+            return Refuse(review.Status, "Двата продукта вече са в един общ продукт.");
+        if (confirm && groupA != groupB)
+        {
+            if (await MergeConflictAsync(members, ct) is { } reason)
+                return Refuse(review.Status, reason);
+            merge = (Math.Min(groupA.Value, groupB.Value), Math.Max(groupA.Value, groupB.Value)); // остава по-старият
+        }
+
+        var status = confirm ? MatchReviewStatus.Confirmed : MatchReviewStatus.Rejected;
+        return await reviews.DecideAsync(reviewId, status, adminId, merge, ct)
+            ? new ReviewDecisionResult(true, status, null)
+            : Refuse(review.Status, AlreadyDecided);
+    }
+
+    private const string AlreadyDecided = "За тази двойка вече има решение.";
+
+    private static ReviewDecisionResult Refuse(MatchReviewStatus status, string reason) => new(false, status, reason);
+
+    private async Task<string?> MergeConflictAsync(IReadOnlyList<ChainProduct> members, CancellationToken ct)
+    {
+        if (members.Where(p => p.Gtin is not null).DistinctBy(p => p.Gtin).Count() > 1)
+            return "В общия продукт биха попаднали продукти с различни баркодове.";
+        if (members.Where(p => p.Unit is not null).DistinctBy(p => p.Unit).Count() > 1)
+            return "В общия продукт биха попаднали продукти с различни мерни единици.";
+        if (await reviews.HasRejectedPairAsync(members.Select(p => p.Id).ToList(), ct))
+            return "В общия продукт би попаднала отхвърлена двойка.";
+        return null;
+    }
 }

@@ -13,8 +13,16 @@ public sealed class ProductRepository(AppDbContext db) : IProductRepository
     public async Task<IReadOnlyList<ChainProduct>> GetAllAsync(CancellationToken ct)
     {
         var rows = await db.ChainProducts.AsNoTracking().ToListAsync(ct);
-        return rows.ConvertAll(p => new ChainProduct(
-            p.Id, p.ChainId, p.Code, p.Name, p.Category, p.Gtin, p.Brand, p.Qty, ParseUnit(p.Unit), p.CanonicalId));
+        return rows.ConvertAll(ToDomain);
+    }
+
+    public async Task<IReadOnlyList<ChainProduct>> GetGroupsOfAsync(int productAId, int productBId, CancellationToken ct)
+    {
+        var pair = db.ChainProducts.Where(p => p.Id == productAId || p.Id == productBId);
+        var rows = await db.ChainProducts.AsNoTracking()
+            .Where(p => p.Id == productAId || p.Id == productBId || pair.Any(x => x.CanonicalId == p.CanonicalId))
+            .ToListAsync(ct);
+        return rows.ConvertAll(ToDomain);
     }
 
     public async Task SaveMatchesAsync(IReadOnlyList<MatchedGroup> groups, CancellationToken ct)
@@ -61,6 +69,9 @@ public sealed class ProductRepository(AppDbContext db) : IProductRepository
 
     public Task<IReadOnlyList<ProductSearchResult>> SearchAsync(ProductQuery query, CancellationToken ct)
         => ProductSearch.SearchAsync(db, query, ct);
+
+    private static ChainProduct ToDomain(ChainProductEntity p) => new(
+        p.Id, p.ChainId, p.Code, p.Name, p.Category, p.Gtin, p.Brand, p.Qty, ParseUnit(p.Unit), p.CanonicalId);
 
     private static string UnitText(UnitOfMeasure unit) => unit switch
     {
