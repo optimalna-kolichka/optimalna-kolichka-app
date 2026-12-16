@@ -1,5 +1,6 @@
 
 using Basket.Domain.Interfaces;
+using Basket.Domain.Matching;
 using Basket.Infrastructure.Data;
 using Basket.Infrastructure.ExternalClients;
 using Basket.Infrastructure.Geo;
@@ -7,6 +8,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Basket.Infrastructure.Import;
+using Basket.Infrastructure.Repositories;
 
 namespace Basket.Infrastructure;
 
@@ -30,6 +32,12 @@ public static class DependencyInjection
         services.AddScoped<KzpZipReader>();
         services.AddScoped<PriceImportStage>();
         services.AddScoped<IPriceImporter, PriceImporter>();
+
+        services.AddScoped<IProductRepository, ProductRepository>();
+        services.AddScoped<IMatchReviewRepository, MatchReviewRepository>();
+        services.AddSingleton(_ => new BrandDictionary(
+            File.ReadLines(Path.Combine(AppContext.BaseDirectory, "StaticData", "brands.txt"))));
+        services.AddScoped<IProductMatcher, ProductMatcher>();
 
         services.AddSingleton<StoreLocator>();
         services.AddSingleton<IStoreLocator>(sp => sp.GetRequiredService<StoreLocator>());
