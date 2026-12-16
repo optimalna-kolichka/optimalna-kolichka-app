@@ -7,6 +7,7 @@ using Basket.Infrastructure.Geo;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Basket.Infrastructure.Import;
 using Basket.Infrastructure.Repositories;
 
@@ -55,6 +56,16 @@ public static class DependencyInjection
             client.DefaultRequestHeaders.UserAgent.ParseAdd(config["Nominatim:UserAgent"] ?? "OptimalnaKolichka/1.0");
             client.Timeout = TimeSpan.FromSeconds(30);
         });
+
+        // Геокодирането на обектите и адресите (т. 4.1.2).
+        services.TryAddSingleton(TimeProvider.System);
+        services.AddSingleton(_ => GeoDirectory.Load(Path.Combine(AppContext.BaseDirectory, "StaticData")));
+        services.AddSingleton(new GeocodeSettings(config["Geocode:DefaultCity"] ?? "София"));
+        services.AddSingleton<StoreGeocodingQueue>();
+        services.AddScoped<IStoreRepository, StoreRepository>();
+        services.AddScoped<StoreGeocoder>();
+        services.AddScoped<AddressResolver>();
+        services.AddHostedService<StoreGeocodingWorker>();
 
         services.AddSingleton<StoreLocator>();
         services.AddSingleton<IStoreLocator>(sp => sp.GetRequiredService<StoreLocator>());

@@ -15,7 +15,7 @@ public class StoreLocatorTests
 
     private static StoreLocator CreateLocator(params GridStore[] stores)
     {
-        var locator = new StoreLocator(Mock.Of<IServiceScopeFactory>());
+        var locator = new StoreLocator(Mock.Of<IServiceScopeFactory>(), new StoreGeocodingQueue());
         locator.Load(stores);
         return locator;
     }
@@ -136,5 +136,25 @@ public class StoreLocatorTests
         var locator = CreateLocator(Store(1, 1, 1));
 
         Assert.Throws<ArgumentOutOfRangeException>(() => locator.FindCandidates(Origin, 0));
+    }
+
+    [Fact]
+    public void StoresWithin_ReturnsAllStoresInRadius_WithoutTheLimitOf30()
+    {
+        var stores = Enumerable.Range(1, 40).Select(i => Store(i, i % 3, 0.05 * i)).ToArray();
+        var locator = CreateLocator(stores);
+
+        var result = locator.StoresWithin(Origin, 5);
+
+        Assert.Equal(40, result.Count);
+        Assert.Equal(result.OrderBy(s => s.DistanceKm).Select(s => s.StoreId), result.Select(s => s.StoreId));
+    }
+
+    [Fact]
+    public void StoresWithin_LeavesOutStoresBeyondRoadRadius()
+    {
+        var locator = CreateLocator(Store(1, 1, 1), Store(2, 1, 3.9));
+
+        Assert.Equal([1], locator.StoresWithin(Origin, 5).Select(s => s.StoreId));
     }
 }
