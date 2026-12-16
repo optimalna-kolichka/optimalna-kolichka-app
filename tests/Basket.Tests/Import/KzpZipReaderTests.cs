@@ -86,6 +86,20 @@ public class KzpZipReaderTests
         Assert.Empty(result);
     }
 
+    [Fact]
+    public void Read_CorruptedArchive_ThrowsInvalidDataException()
+    {
+        var corruptedArchive = Encoding.UTF8.GetBytes(
+            "This is not a valid ZIP archive.");
+
+        var reader = new KzpZipReader(
+            new KzpCsvParser(),
+            new KzpRowValidator());
+
+        Assert.Throws<InvalidDataException>(
+            () => reader.Read(corruptedArchive));
+    }
+
     private static byte[] CreateTestArchive()
     {
         using var memoryStream = new MemoryStream();

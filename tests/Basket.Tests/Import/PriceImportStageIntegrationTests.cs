@@ -4,7 +4,8 @@ using Basket.Infrastructure.Import;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using Testcontainers.PostgreSql;
-
+using Basket.Domain.Interfaces;
+using Moq;
 namespace Basket.Tests.Import;
 
 public sealed class PriceImportStageIntegrationTests : IAsyncLifetime
@@ -582,5 +583,82 @@ public sealed class PriceImportStageIntegrationTests : IAsyncLifetime
 
         await transaction.RollbackAsync();
     }
+
+    [Fact]
+    public async Task Download_failure_does_not_modify_existing_prices()
+    {
+        var day = new DateOnly(2026, 12, 14);
+
+        await using var connection = await OpenConnectionAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+
+        var ids = await SeedBaseDataAsync(connection, transaction);
+
+        await using (var seedPrice = new NpgsqlCommand(
+            """
+        INSERT INTO "PriceIntervals"
+        ("StoreId", "ChainProductId", "FromDay", "ToDay", "Retail", "Promo")
+        VALUES (@store, @product, DATE '2026-12-13', NULL, 10, NULL);
+        """,
+            connection,
+            transaction))
+        {
+            seedPrice.Parameters.AddWithValue("store", ids.StoreId);
+            seedPrice.Parameters.AddWithValue("product", ids.ProductId);
+            await seedPrice.ExecuteNonQueryAsync();
+        }
+
+        await transaction.CommitAsync();
+
+        var kzpClient = new Mock<IKzpOpenDataClient>();
+
+        kzpClient
+            .Setup(x => x.DownloadArchiveAsync(
+                day,
+                It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("404 Not Found"));
+
+        await using var db = CreateDbContext();
+
+        var importer = new PriceImporter(
+            db,
+            kzpClient.Object,
+            new KzpZipReader(
+                new KzpCsvParser(),
+                new KzpRowValidator()),
+            new PriceImportStage());
+
+        await Assert.ThrowsAsync<HttpRequestException>(
+            () => importer.ImportDayAsync(
+                day,
+                CancellationToken.None));
+
+        await using var verifyConnection = await OpenConnectionAsync();
+
+        await using var verifyCommand = new NpgsqlCommand(
+            """
+        SELECT "Retail"
+        FROM "PriceIntervals"
+        WHERE "StoreId" = @store
+          AND "ChainProductId" = @product
+          AND "ToDay" IS NULL;
+        """,
+            verifyConnection);
+
+        verifyCommand.Parameters.AddWithValue("store", ids.StoreId);
+        verifyCommand.Parameters.AddWithValue("product", ids.ProductId);
+
+        var price = Convert.ToDecimal(
+            await verifyCommand.ExecuteScalarAsync());
+
+        Assert.Equal(10m, price);
+
+        kzpClient.Verify(
+            x => x.DownloadArchiveAsync(
+                day,
+                It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
 
 }
