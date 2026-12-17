@@ -240,6 +240,10 @@ public sealed class DailyImportWorkerTests : IAsyncLifetime
             ExecutedDays.Add(day);
             return Task.CompletedTask;
         }
+        public Task RetryIncompleteAsync(DateOnly day, CancellationToken ct)
+        {
+            return Task.CompletedTask;
+        }
     }
 
     private sealed class TestTimeProvider(DateTimeOffset utcNow) : TimeProvider

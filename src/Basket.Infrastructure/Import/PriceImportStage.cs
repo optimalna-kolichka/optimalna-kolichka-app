@@ -116,6 +116,8 @@ public sealed class PriceImportStage
     }
 
 
+
+
     public async Task<ImportCompleteness> CheckCompletenessAsync(
         DateOnly day,
         NpgsqlConnection connection,
@@ -123,83 +125,66 @@ public sealed class PriceImportStage
         CancellationToken ct)
     {
         const string sql = """
-WITH stage_chains AS
-(
-    SELECT DISTINCT RIGHT("ChainName", 9) AS "ChainKey"
-    FROM "PriceImportStage"
-),
-previous_chains AS
-(
-    SELECT DISTINCT RIGHT(c."Name", 9) AS "ChainKey"
-    FROM "ChainImportDays" cid
-    JOIN "Chains" c ON c."Id" = cid."ChainId"
-    WHERE cid."Day" = @previousDay
-),
-stage_stores AS
-(
-    SELECT DISTINCT
-        RIGHT("ChainName", 9) AS "ChainKey",
-        BTRIM("Ekatte"::text) AS "Ekatte",
-        BTRIM("StoreName") AS "StoreName"
-    FROM "PriceImportStage"
-),
-previous_stores AS
-(
-    SELECT DISTINCT
-        RIGHT(c."Name", 9) AS "ChainKey",
-        BTRIM(st."Ekatte"::text) AS "Ekatte",
-        BTRIM(st."KzpObjectName") AS "StoreName"
-    FROM "StoreImportDays" sid
-    JOIN "Stores" st ON st."Id" = sid."StoreId"
-    JOIN "Chains" c ON c."Id" = st."ChainId"
-    WHERE sid."Day" = @previousDay
-)
-SELECT
-    (SELECT COUNT(*)::integer FROM stage_chains),
-    (SELECT COUNT(*)::integer FROM stage_stores),
-    (
-        SELECT COUNT(*)::integer
-        FROM stage_stores ss
-        LEFT JOIN "Chains" c
-          ON RIGHT(c."Name", 9) = ss."ChainKey"
-        LEFT JOIN "Stores" st
-          ON st."ChainId" = c."Id"
-         AND BTRIM(st."Ekatte"::text) = ss."Ekatte"
-         AND BTRIM(st."KzpObjectName") = ss."StoreName"
-        WHERE st."Id" IS NULL OR st."GeoStatus" = 0
-    ),
-    (
-        SELECT COUNT(*)::integer
-        FROM "ImportRuns"
-        WHERE "Day" = @previousDay
-    ),
-    NOT EXISTS
-    (
-        (SELECT "ChainKey" FROM stage_chains
-         EXCEPT
-         SELECT "ChainKey" FROM previous_chains)
-        UNION ALL
-        (SELECT "ChainKey" FROM previous_chains
-         EXCEPT
-         SELECT "ChainKey" FROM stage_chains)
-    ),
-    NOT EXISTS
-    (
-        (SELECT "ChainKey", "Ekatte", "StoreName" FROM stage_stores
-         EXCEPT
-         SELECT "ChainKey", "Ekatte", "StoreName" FROM previous_stores)
-        UNION ALL
-        (SELECT "ChainKey", "Ekatte", "StoreName" FROM previous_stores
-         EXCEPT
-         SELECT "ChainKey", "Ekatte", "StoreName" FROM stage_stores)
-    );
-""";
+        WITH reference_day AS
+        (
+            SELECT MAX("Day") AS "Day"
+            FROM "ImportRuns"
+            WHERE "Day" < @day
+              AND "Status" = @successStatus
+        ),
+        stage_chains AS
+        (
+            SELECT DISTINCT RIGHT("ChainName", 9) AS "ChainKey"
+            FROM "PriceImportStage"
+        ),
+        previous_chains AS
+        (
+            SELECT DISTINCT RIGHT(c."Name", 9) AS "ChainKey"
+            FROM "ChainImportDays" cid
+            JOIN "Chains" c ON c."Id" = cid."ChainId"
+            JOIN reference_day rd ON rd."Day" = cid."Day"
+        ),
+        missing_chains AS
+        (
+            SELECT "ChainKey" FROM previous_chains
+            EXCEPT
+            SELECT "ChainKey" FROM stage_chains
+        ),
+        stage_stores AS
+        (
+            SELECT DISTINCT
+                RIGHT("ChainName", 9) AS "ChainKey",
+                BTRIM("Ekatte"::text) AS "Ekatte",
+                BTRIM("StoreName") AS "StoreName"
+            FROM "PriceImportStage"
+        )
+        SELECT
+            (SELECT COUNT(*)::integer FROM stage_chains),
+            (SELECT COUNT(*)::integer FROM stage_stores),
+            (
+                SELECT COUNT(*)::integer
+                FROM stage_stores ss
+                LEFT JOIN "Chains" c
+                  ON RIGHT(c."Name", 9) = ss."ChainKey"
+                LEFT JOIN "Stores" st
+                  ON st."ChainId" = c."Id"
+                 AND BTRIM(st."Ekatte"::text) = ss."Ekatte"
+                 AND BTRIM(st."KzpObjectName") = ss."StoreName"
+                WHERE st."Id" IS NULL OR st."GeoStatus" = 0
+            ),
+            (SELECT COUNT(*)::integer FROM missing_chains),
+            (SELECT COUNT(*)::integer FROM previous_chains);
+        """;
+
         await using var command = new NpgsqlCommand(sql, connection, transaction);
 
         command.Parameters.AddWithValue(
-            "previousDay",
-            NpgsqlDbType.Date,
-            day.AddDays(-1).ToDateTime(TimeOnly.MinValue));
+            "day", NpgsqlDbType.Date, day.ToDateTime(TimeOnly.MinValue));
+
+        command.Parameters.AddWithValue(
+            "successStatus",
+            NpgsqlDbType.Smallint,
+            (short)ImportStatus.Success);
 
         await using var reader = await command.ExecuteReaderAsync(ct);
         await reader.ReadAsync(ct);
@@ -207,17 +192,22 @@ SELECT
         var chains = reader.GetInt32(0);
         var stores = reader.GetInt32(1);
         var storesNoGeo = reader.GetInt32(2);
-        var previousRunExists = reader.GetInt32(3);
+        var missingChains = reader.GetInt32(3);
+        var previousChains = reader.GetInt32(4);
 
-        var sameChains = reader.GetBoolean(4);
-        var sameStores = reader.GetBoolean(5);
-
-        var isComplete = previousRunExists == 0 ||
-                         (sameChains && sameStores);
+        var isComplete =
+            chains > 0 &&
+            previousChains > 0 &&
+            missingChains == 0;
 
         return new ImportCompleteness(
-            chains, stores, storesNoGeo, isComplete);
+            chains,
+            stores,
+            storesNoGeo,
+            isComplete);
     }
+
+
 
     public async Task RecordIncompleteImportAsync(
         DateOnly day,

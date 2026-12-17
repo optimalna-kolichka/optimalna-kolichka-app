@@ -59,7 +59,7 @@ public sealed class KzpCsvParser
             {
                 var row = new KzpCsvRow
                 {
-                    Ekatte = csv.GetString(0).Trim(),
+                    Ekatte = NormalizeEkatte(csv.GetString(0)),
                     StoreName = csv.GetString(1).Trim(),
                     ProductName = csv.GetString(2).Trim(),
                     ProductCode = csv.GetString(3).Trim(),
@@ -219,5 +219,20 @@ public sealed class KzpCsvParser
 
         public override void Write(byte[] buffer, int offset, int count) =>
             throw new NotSupportedException();
+    }
+    private static string NormalizeEkatte(string value)
+    {
+        var ekatte = value.Trim();
+
+        if (!ekatte.All(char.IsAsciiDigit))
+            return ekatte;
+
+        if (ekatte.Length is 3 or 4)
+            return ekatte.PadLeft(5, '0');
+
+        if (ekatte.Length == 6 && ekatte[0] == '0')
+            return ekatte[1..];
+
+        return ekatte;
     }
 }

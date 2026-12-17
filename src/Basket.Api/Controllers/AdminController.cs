@@ -1,6 +1,5 @@
-
+using Basket.Api.Services;
 using System.Globalization;
-using Microsoft.AspNetCore.Http;
 using System.Security.Claims;
 using System.Text.Json;
 using Basket.Domain.Interfaces;
@@ -9,7 +8,6 @@ using Basket.Infrastructure.Data;
 using Basket.Infrastructure.Data.Entities;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 
 namespace Basket.Api.Controllers;
@@ -180,6 +178,57 @@ public class AdminController : ControllerBase
         return Ok(new
         {
             priceEur = request.PriceEur
+        });
+    }
+
+    [HttpPost("imports/{day}/retry")]
+    public async Task<IActionResult> RetryImport(
+        DateOnly day,
+        [FromServices] AppDbContext db,
+        [FromServices] IImportRetryService retryService,
+        CancellationToken ct)
+    {
+        var run = await db.ImportRuns
+     .SingleOrDefaultAsync(x => x.Day == day, ct);
+
+        if (run is null)
+        {
+            await retryService.ExecuteAttemptAsync(day, ct);
+        }
+        else if (run.Status == ImportStatus.Incomplete)
+        {
+            if (run.Attempts >= 4)
+            {
+                return Error(
+                    StatusCodes.Status409Conflict,
+                    "MAX_ATTEMPTS_REACHED",
+                    "Maximum number of import attempts has been reached.");
+            }
+
+            await retryService.RetryIncompleteAsync(day, ct);
+        }
+        else
+        {
+            return Error(
+                StatusCodes.Status409Conflict,
+                "IMPORT_NOT_RETRYABLE",
+                "Only missing or incomplete imports can be processed.");
+        }
+
+
+        var updated = await db.ImportRuns
+            .AsNoTracking()
+            .SingleAsync(x => x.Day == day, ct);
+
+        return Ok(new
+        {
+            day = updated.Day,
+            status = updated.Status.ToString(),
+            attempts = updated.Attempts,
+            chains = updated.Chains,
+            stores = updated.Stores,
+            rows = updated.Rows,
+            error = updated.Error
         });
     }
 

@@ -143,11 +143,10 @@ public sealed class PriceImportStageIntegrationTests : IAsyncLifetime
 
 
     [Fact]
-    public async Task Incomplete_import_does_not_modify_existing_prices()
+    public async Task Missing_previous_chain_does_not_modify_existing_prices()
     {
         await using var connection = await OpenConnectionAsync();
 
-        // 1. Kreiramo početne podatke i trajno ih čuvamo.
         var seedTransaction = await connection.BeginTransactionAsync();
 
         var ids = await SeedBaseDataAsync(connection, seedTransaction);
@@ -178,7 +177,29 @@ public sealed class PriceImportStageIntegrationTests : IAsyncLifetime
         {
             await previousRun.ExecuteNonQueryAsync();
         }
+        await using (var secondPreviousChain = new NpgsqlCommand(
+            """
+    INSERT INTO "Chains" ("Name", "IsTest")
+    VALUES ('Second Chain_987654321', FALSE)
+    RETURNING "Id";
+    """,
+            connection,
+            seedTransaction))
+        {
+            var secondChainId = Convert.ToInt32(
+                await secondPreviousChain.ExecuteScalarAsync());
 
+            await using var chainImport = new NpgsqlCommand(
+                """
+        INSERT INTO "ChainImportDays" ("ChainId", "Day", "Rows")
+        VALUES (@chain, DATE '2026-12-13', 1);
+        """,
+                connection,
+                seedTransaction);
+
+            chainImport.Parameters.AddWithValue("chain", secondChainId);
+            await chainImport.ExecuteNonQueryAsync();
+        }
         await seedTransaction.CommitAsync();
 
         // 2. Започваме отделна транзакция за непълния импорт.
@@ -187,27 +208,8 @@ public sealed class PriceImportStageIntegrationTests : IAsyncLifetime
         var stage = new PriceImportStage();
 
         await CreateStageWithRowAsync(
-            stage, connection, importTransaction,
-            "Test Chain_123456789", "100", 20m);
+      stage, connection, importTransaction);
 
-        // Добавяме втори chain, за да симулираме непълен архив.
-        await using (var secondChain = new NpgsqlCommand(
-            """
-        INSERT INTO "PriceImportStage"
-        (
-            "ChainName", "Ekatte", "StoreName",
-            "ProductName", "ProductCode", "Category",
-            "Retail", "Promo"
-        )
-        VALUES
-        ('Second Chain_987654321', '12345', 'Another Store',
-         'Another Product', '200', 1, 5, NULL);
-        """,
-            connection,
-            importTransaction))
-        {
-            await secondChain.ExecuteNonQueryAsync();
-        }
 
         var completeness = await stage.CheckCompletenessAsync(
             new DateOnly(2026, 12, 14),
@@ -445,7 +447,7 @@ public sealed class PriceImportStageIntegrationTests : IAsyncLifetime
 
 
     [Fact]
-    public async Task Incomplete_import_detects_new_store_with_same_store_count()
+    public async Task Import_allows_new_store_with_same_store_count()
     {
         await using var connection = await OpenConnectionAsync();
         await using var transaction = await connection.BeginTransactionAsync();
@@ -506,7 +508,7 @@ public sealed class PriceImportStageIntegrationTests : IAsyncLifetime
             transaction,
             CancellationToken.None);
 
-        Assert.False(completeness.IsComplete);
+        Assert.True(completeness.IsComplete);
         Assert.Equal(1, completeness.Chains);
         Assert.Equal(1, completeness.Stores);
         Assert.Equal(1, completeness.StoresNoGeo);

@@ -7,7 +7,29 @@ namespace Basket.Tests.Import;
 public class KzpCsvParserTests
 {
     private readonly KzpCsvParser _parser = new();
+    [Theory]
+    [InlineData("7702", "07702")]
+    [InlineData("7079", "07079")]
+    [InlineData("702", "00702")]
+    [InlineData("2676", "02676")]
+    [InlineData("7598", "07598")]
+    public void Parse_EkatteWithoutLeadingZeros_NormalizesToFiveDigits(
+     string ekatte,
+     string expected)
+    {
+        var csv = $"""
+        Населено място,Търговски обект,Наименование на продукта,Код на продукта,Категория,Цена на дребно,Цена в промоция
+        {ekatte},Test Store,Test Product,00123,79,1.68,
+        """;
 
+        using var stream = CreateStream(csv);
+
+        var result = _parser.Parse(stream);
+
+        Assert.Single(result.Rows);
+        Assert.Equal(expected, result.Rows[0].Ekatte);
+        Assert.Empty(result.Rejected);
+    }
     [Fact]
     public void Parse_RealKzpFormat_ReturnsCorrectRow()
     {
@@ -120,7 +142,38 @@ public class KzpCsvParserTests
         Assert.Equal("12,50", result.Rows[0].RetailPrice);
         Assert.Equal("10,50", result.Rows[0].PromoPrice);
     }
+    [Fact]
+    public void Parse_SixDigitEkatteWithLeadingZero_NormalizesToFiveDigits()
+    {
+        var csv = """
+        Населено място,Търговски обект,Наименование на продукта,Код на продукта,Категория,Цена на дребно,Цена в промоция
+        068134,Test Store,Test Product,00123,79,1.68,
+        """;
 
+        using var stream = CreateStream(csv);
+
+        var result = _parser.Parse(stream);
+
+        Assert.Single(result.Rows);
+        Assert.Equal("68134", result.Rows[0].Ekatte);
+        Assert.Empty(result.Rejected);
+    }
+
+    [Fact]
+    public void Parse_SixDigitEkatteWithoutLeadingZero_RemainsUnchanged()
+    {
+        var csv = """
+        Населено място,Търговски обект,Наименование на продукта,Код на продукта,Категория,Цена на дребно,Цена в промоция
+        123456,Test Store,Test Product,00123,79,1.68,
+        """;
+
+        using var stream = CreateStream(csv);
+
+        var result = _parser.Parse(stream);
+
+        Assert.Single(result.Rows);
+        Assert.Equal("123456", result.Rows[0].Ekatte);
+    }
     private static MemoryStream CreateStream(string content)
     {
         return new MemoryStream(Encoding.UTF8.GetBytes(content));

@@ -32,8 +32,19 @@ public sealed class ImportRetryService : IImportRetryService
         _logger = logger;
     }
 
-    public async Task ExecuteAttemptAsync(
+    public Task ExecuteAttemptAsync(DateOnly day, CancellationToken ct)
+    {
+        return ExecuteAttemptCoreAsync(day, false, ct);
+    }
+
+    public Task RetryIncompleteAsync(DateOnly day, CancellationToken ct)
+    {
+        return ExecuteAttemptCoreAsync(day, true, ct);
+    }
+
+    private async Task ExecuteAttemptCoreAsync(
         DateOnly day,
+        bool allowIncomplete,
         CancellationToken ct)
     {
         var run = await _db.ImportRuns
@@ -41,6 +52,9 @@ public sealed class ImportRetryService : IImportRetryService
 
         if (run is null)
         {
+            if (allowIncomplete)
+                return;
+
             run = new ImportRunEntity
             {
                 Day = day,
@@ -53,8 +67,9 @@ public sealed class ImportRetryService : IImportRetryService
         }
 
         if (run.Status == ImportStatus.Success ||
-            run.Status == ImportStatus.Incomplete ||
-            run.Status == ImportStatus.Failed)
+            run.Status == ImportStatus.Failed ||
+            (run.Status == ImportStatus.Incomplete && !allowIncomplete) ||
+            (allowIncomplete && run.Status != ImportStatus.Incomplete))
         {
             return;
         }
@@ -63,7 +78,6 @@ public sealed class ImportRetryService : IImportRetryService
         {
             run.Status = ImportStatus.Failed;
             run.NextAttemptAt = null;
-
             await _db.SaveChangesAsync(ct);
             return;
         }
@@ -85,9 +99,7 @@ public sealed class ImportRetryService : IImportRetryService
 
         _logger.LogInformation(
             "Starting import for {Day}. Attempt {Attempt}/{MaxAttempts}.",
-            day,
-            attempt,
-            MaxAttempts);
+            day, attempt, MaxAttempts);
 
         try
         {
@@ -97,26 +109,21 @@ public sealed class ImportRetryService : IImportRetryService
             run.Chains = result.Chains;
             run.Stores = result.Stores;
             run.Rows = result.Rows;
-            run.Rejected = System.Text.Json.JsonSerializer.Serialize(
-                result.Rejected);
+            run.Rejected = System.Text.Json.JsonSerializer.Serialize(result.Rejected);
             run.StoresNoGeo = result.StoresNoGeo;
             run.Error = result.Error;
             run.NextAttemptAt = null;
 
             if (result.Status == ImportStatus.Failed)
-            {
                 ScheduleRetry(run, attempt);
-            }
 
             await _db.SaveChangesAsync(ct);
 
             _logger.LogInformation(
                 "Import for {Day} finished with status {Status}.",
-                day,
-                run.Status);
+                day, run.Status);
         }
-        catch (OperationCanceledException)
-            when (ct.IsCancellationRequested)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             throw;
         }
@@ -124,15 +131,12 @@ public sealed class ImportRetryService : IImportRetryService
         {
             run.Error = ex.Message;
             ScheduleRetry(run, attempt);
-
             await _db.SaveChangesAsync(ct);
 
             _logger.LogError(
                 ex,
                 "Import for {Day} failed on attempt {Attempt}/{MaxAttempts}.",
-                day,
-                attempt,
-                MaxAttempts);
+                day, attempt, MaxAttempts);
         }
     }
 

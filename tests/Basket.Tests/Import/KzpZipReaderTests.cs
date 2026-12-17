@@ -2,11 +2,63 @@
 using System.IO.Compression;
 using System.Text;
 using Basket.Infrastructure.Import;
-
+using Xunit.Abstractions;
 namespace Basket.Tests.Import;
 
 public class KzpZipReaderTests
 {
+    private readonly ITestOutputHelper _output;
+
+    public KzpZipReaderTests(ITestOutputHelper output)
+    {
+        _output = output;
+    }
+
+    [Theory]
+    [InlineData("14")]
+    [InlineData("15")]
+    [InlineData("16")]
+    public void Process_RealDecemberArchive_ReportsImportStatistics(string day)
+    {
+        var path = $"/tmp/kzp-2026-12-{day}.zip";
+
+        Assert.True(File.Exists(path), $"ZIP not found: {path}");
+
+        var reader = new KzpZipReader(
+            new KzpCsvParser(),
+            new KzpRowValidator());
+
+        var summaries = reader.Process(
+            File.ReadAllBytes(path),
+            (_, _, _) => { });
+
+        _output.WriteLine($"CSV files: {summaries.Count}");
+        _output.WriteLine($"Valid rows: {summaries.Sum(x => x.Rows)}");
+
+        var rejected = summaries
+            .SelectMany(x => x.Rejected)
+            .GroupBy(x => x.Key)
+            .Select(g => new
+            {
+                Reason = g.Key,
+                Count = g.Sum(x => x.Value)
+            })
+            .OrderByDescending(x => x.Count);
+
+        _output.WriteLine("REJECTED ROWS:");
+
+        foreach (var item in rejected)
+            _output.WriteLine($"{item.Reason}: {item.Count}");
+
+        _output.WriteLine("PER CHAIN:");
+
+        foreach (var summary in summaries.OrderBy(x => x.FileName))
+        {
+            _output.WriteLine(
+                $"{summary.FileName}: {summary.Rows} valid, " +
+                $"{summary.Rejected.Values.Sum()} rejected");
+        }
+    }
     [Fact]
     public void Read_InvalidProductRow_RecordsRejection()
     {
