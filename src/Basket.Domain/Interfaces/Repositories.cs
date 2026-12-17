@@ -11,6 +11,9 @@ public interface IPriceRepository
     /// <summary>Последният внесен ден (ChainImportDays), както в /api/status; null без внесени дни.</summary>
     Task<DateOnly?> GetLastImportedDayAsync(CancellationToken ct);
 
+    /// <summary>Отпечатък на внесените дни: сменя се при нов ден и при довнесена верига за същия ден.</summary>
+    Task<ImportStamp> GetImportStampAsync(CancellationToken ct);
+
     /// <summary>Продуктите на нетестовите вериги с общия продукт и количеството (за снимката, т. 4.1.2).</summary>
     Task<IReadOnlyList<SnapshotProduct>> GetSnapshotProductsAsync(CancellationToken ct);
 

@@ -5,13 +5,15 @@ namespace Basket.Tests.Snapshot;
 
 public class PriceSnapshotTests
 {
-    // Общ продукт 100: мляко 1 л (продукт 1) и 0,5 л (продукт 2); продукт 3 е без разпознато количество.
+    // Общ продукт 100 (в л): мляко 1 л (продукт 1) и 0,5 л (продукт 2); продукт 3 е без разпознато количество,
+    // а продукт 5 е попаднал в групата с друга мерна единица (кг).
     private static readonly SnapshotProduct[] Products =
     [
-        new(1, 100, 1m, UnitOfMeasure.L),
-        new(2, 100, 0.5m, UnitOfMeasure.L),
-        new(3, 100, null, null),
-        new(4, null, 0.4m, UnitOfMeasure.Kg),
+        new(1, 100, UnitOfMeasure.L, 1m, UnitOfMeasure.L),
+        new(2, 100, UnitOfMeasure.L, 0.5m, UnitOfMeasure.L),
+        new(3, 100, UnitOfMeasure.L, null, null),
+        new(4, null, null, 0.4m, UnitOfMeasure.Kg),
+        new(5, 100, UnitOfMeasure.L, 0.4m, UnitOfMeasure.Kg),
     ];
 
     private static Task<PriceSnapshot> Build(params SnapshotPrice[] prices)
@@ -124,6 +126,42 @@ public class PriceSnapshotTests
 
         Assert.Equal(0, snapshot.PriceCount);
         Assert.Null(snapshot.Cell(10, Concrete(77, 1)));
+    }
+
+    [Fact]
+    public async Task AnyEquivalent_SkipsMembersInAnotherUnit()
+    {
+        var snapshot = await Build(
+            new SnapshotPrice(10, 5, 0.10m, null),
+            new SnapshotPrice(10, 1, 1.50m, null));
+
+        var cell = snapshot.Cell(10, AnyOf(100, 1m))!;
+
+        Assert.Equal(1, cell.ChainProductId);
+        Assert.Equal(1.50m, cell.Cost);
+    }
+
+    [Fact]
+    public async Task DuplicateOpenInterval_KeepsLowerPrice()
+    {
+        var snapshot = await Build(
+            new SnapshotPrice(10, 1, 1.70m, null),
+            new SnapshotPrice(10, 1, 1.60m, null),
+            new SnapshotPrice(10, 1, 1.80m, null));
+
+        Assert.Equal(1, snapshot.PriceCount);
+        Assert.Equal(1.60m, snapshot.Cell(10, Concrete(1, 1))!.PackPrice);
+    }
+
+    [Fact]
+    public async Task ImpossiblePrice_IsSkippedWithoutFailingTheLoad()
+    {
+        var snapshot = await Build(
+            new SnapshotPrice(10, 1, 99_999_999.99m, null),
+            new SnapshotPrice(10, 2, 0.90m, null));
+
+        Assert.Null(snapshot.Cell(10, Concrete(1, 1)));
+        Assert.NotNull(snapshot.Cell(10, Concrete(2, 1)));
     }
 
     [Fact]

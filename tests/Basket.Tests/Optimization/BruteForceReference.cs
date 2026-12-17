@@ -16,6 +16,7 @@ public static class BruteForceReference
         decimal BasketPrice,
         double TourKm,
         decimal TotalCost,
+        int? BestSingleId,
         decimal? BestSingleCost);
 
     public static Answer Solve(BasketQuery query, PriceMatrix prices, DistanceMatrix distances, IOptimizationObjective objective)
@@ -27,7 +28,7 @@ public static class BruteForceReference
         for (var i = 0; i < n; i++)
         {
             if (Enumerable.Range(0, m).All(s => cells[i, s] is null))
-                return new Answer(BasketFailureCode.ProductUnavailable, [], 0, 0, 0, null);
+                return new Answer(BasketFailureCode.ProductUnavailable, [], 0, 0, 0, null, null);
         }
 
         var feasible = new List<(int[] Ids, decimal Price, double Tour, decimal Cost)>();
@@ -62,20 +63,21 @@ public static class BruteForceReference
         {
             return new Answer(
                 anyCover ? BasketFailureCode.TourLimitExceeded : BasketFailureCode.StoreLimitExceeded,
-                [], 0, 0, 0, null);
+                [], 0, 0, 0, null, null);
         }
 
-        var best = feasible
+        // FR-18: C, после брой магазини, после обиколката с точност 1 м, после идентификаторите.
+        var ranked = feasible
             .OrderBy(f => f.Cost)
             .ThenBy(f => f.Ids.Length)
             .ThenBy(f => Math.Round(f.Tour, 3))
             .ThenBy(f => f.Ids, IdListComparer.Instance)
-            .First();
+            .ToList();
+        var best = ranked[0];
+        var single = ranked.FirstOrDefault(f => f.Ids.Length == 1);
 
-        var singles = feasible.Where(f => f.Ids.Length == 1).ToList();
-        decimal? bestSingle = singles.Count == 0 ? null : singles.Min(f => f.Cost);
-
-        return new Answer(null, best.Ids, best.Price, best.Tour, best.Cost, bestSingle);
+        return new Answer(null, best.Ids, best.Price, best.Tour, best.Cost,
+            single.Ids?[0], single.Ids is null ? null : single.Cost);
     }
 
     private static double Length(IReadOnlyList<int> order, double[,] d)

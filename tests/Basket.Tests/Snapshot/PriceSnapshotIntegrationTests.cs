@@ -1,3 +1,4 @@
+using Basket.Domain.Interfaces;
 using Basket.Domain.Models;
 using Basket.Domain.Snapshot;
 using Basket.Infrastructure;
@@ -99,5 +100,15 @@ public sealed class PriceSnapshotIntegrationTests : IAsyncLifetime
 
         Assert.Null(snapshot.Cell(30, new BasketItem(3, null, false, 1)));
         Assert.Equal([10, 20], snapshot.StoresOffering(new BasketItem(null, 100, true, 1)));
+        Assert.Equal(2.10m, snapshot.Cell(20, new BasketItem(null, 100, true, 1))!.Cost);
+    }
+
+    [Fact]
+    public async Task ImportStamp_CountsChainDaysAndRows()
+    {
+        await using var scope = _services.CreateAsyncScope();
+        var prices = scope.ServiceProvider.GetRequiredService<IPriceRepository>();
+
+        Assert.Equal(new ImportStamp(Day, 2, 4), await prices.GetImportStampAsync(CancellationToken.None));
     }
 }

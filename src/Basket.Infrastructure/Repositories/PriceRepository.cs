@@ -13,17 +13,30 @@ public sealed class PriceRepository(AppDbContext db) : IPriceRepository
     public Task<DateOnly?> GetLastImportedDayAsync(CancellationToken ct)
         => db.ChainImportDays.AsNoTracking().MaxAsync(d => (DateOnly?)d.Day, ct);
 
+    public async Task<ImportStamp> GetImportStampAsync(CancellationToken ct)
+    {
+        var days = db.ChainImportDays.AsNoTracking();
+        return new ImportStamp(
+            await days.MaxAsync(d => (DateOnly?)d.Day, ct),
+            await days.CountAsync(ct),
+            await days.SumAsync(d => (long)d.Rows, ct));
+    }
+
     public async Task<IReadOnlyList<SnapshotProduct>> GetSnapshotProductsAsync(CancellationToken ct)
     {
         var rows = await (
                 from p in db.ChainProducts.AsNoTracking()
                 join c in db.Chains.AsNoTracking() on p.ChainId equals c.Id
                 where !c.IsTest
+                join g in db.CanonicalProducts.AsNoTracking() on p.CanonicalId equals g.Id into groups
+                from g in groups.DefaultIfEmpty()
                 orderby p.Id
-                select new { p.Id, p.CanonicalId, p.Qty, p.Unit })
+                select new { p.Id, p.CanonicalId, CanonicalUnit = g == null ? null : g.Unit, p.Qty, p.Unit })
             .ToListAsync(ct);
 
-        return rows.Select(r => new SnapshotProduct(r.Id, r.CanonicalId, r.Qty, ParseUnit(r.Unit))).ToList();
+        return rows
+            .Select(r => new SnapshotProduct(r.Id, r.CanonicalId, ParseUnit(r.CanonicalUnit), r.Qty, ParseUnit(r.Unit)))
+            .ToList();
     }
 
     public async IAsyncEnumerable<SnapshotPrice> StreamCurrentPricesAsync([EnumeratorCancellation] CancellationToken ct)
@@ -62,7 +75,7 @@ public sealed class PriceRepository(AppDbContext db) : IPriceRepository
         "л" => UnitOfMeasure.L,
         "бр" => UnitOfMeasure.Pc,
         "оп" => UnitOfMeasure.Pack,
-        var other => throw new InvalidOperationException($"Непозната мерна единица: {other}"),
+        _ => null,   // непозната единица: продуктът остава без разпознато количество
     };
 
     private sealed class CurrentPriceRow

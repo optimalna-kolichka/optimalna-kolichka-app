@@ -3,8 +3,11 @@ using Basket.Domain.Optimization;
 
 namespace Basket.Domain.Snapshot;
 
-/// <summary>Продукт на верига за снимката: общ продукт и количество (FR-08).</summary>
-public record SnapshotProduct(int ChainProductId, int? CanonicalId, decimal? Qty, UnitOfMeasure? Unit);
+/// <summary>Продукт на верига за снимката: общ продукт с неговата мерна единица и количество (FR-08).</summary>
+public record SnapshotProduct(int ChainProductId, int? CanonicalId, UnitOfMeasure? CanonicalUnit, decimal? Qty, UnitOfMeasure? Unit);
+
+/// <summary>Отпечатък на ChainImportDays: последният ден, брой записи и сума на редовете.</summary>
+public record ImportStamp(DateOnly? LastDay, int ChainDays, long Rows);
 
 /// <summary>Текущата цена в обект: ефективната (в промоция, ако има) и оценката на промоцията.</summary>
 public record SnapshotPrice(int StoreId, int ChainProductId, decimal Price, PromoClass? PromoClass);
@@ -52,7 +55,7 @@ public sealed class PriceSnapshot
     {
         var info = new Dictionary<int, ProductInfo>();
         foreach (var p in products)
-            info[p.ChainProductId] = new ProductInfo(p.CanonicalId, p.Qty, p.Unit);
+            info[p.ChainProductId] = new ProductInfo(p.CanonicalId, p.CanonicalUnit, p.Qty, p.Unit);
 
         var rows = new Dictionary<int, List<(int ProductId, int Cents, PromoClass? Promo)>>();
         await foreach (var price in prices.WithCancellation(ct))
@@ -61,7 +64,9 @@ public sealed class PriceSnapshot
                 continue;   // продукт на тестова верига или непознат
             if (!rows.TryGetValue(price.StoreId, out var list))
                 rows[price.StoreId] = list = [];
-            list.Add((price.ChainProductId, ToCents(price.Price), price.PromoClass));
+            if (ToCents(price.Price) is not { } cents)
+                continue;   // невъзможна цена за хранителен продукт
+            list.Add((price.ChainProductId, cents, price.PromoClass));
         }
 
         var stores = new Dictionary<int, StoreTable>(rows.Count);
@@ -70,7 +75,8 @@ public sealed class PriceSnapshot
 
         foreach (var (storeId, list) in rows.OrderBy(r => r.Key))
         {
-            list.Sort((a, b) => a.ProductId.CompareTo(b.ProductId));
+            // При повторен отворен интервал за същия продукт остава по-ниската цена (еднозначно).
+            list.Sort((a, b) => a.ProductId != b.ProductId ? a.ProductId.CompareTo(b.ProductId) : a.Cents.CompareTo(b.Cents));
             var table = StoreTable.Create(list, info);
             stores[storeId] = table;
 
@@ -160,11 +166,10 @@ public sealed class PriceSnapshot
     private static bool HasQuantity(ProductInfo p)
         => p.Qty is > 0 && p.Unit is UnitOfMeasure.Kg or UnitOfMeasure.L or UnitOfMeasure.Pc;
 
-    private static int ToCents(decimal price)
+    private static int? ToCents(decimal price)
     {
-        if (price < 0)
-            throw new ArgumentOutOfRangeException(nameof(price), price, "Отрицателна цена.");
-        return checked((int)Math.Round(price * 100, MidpointRounding.AwayFromZero));
+        var cents = Math.Round(price * 100, MidpointRounding.AwayFromZero);
+        return cents is > 0 and <= int.MaxValue ? (int)cents : null;
     }
 
     private static decimal FromCents(int cents) => cents / 100m;
@@ -190,7 +195,11 @@ public sealed class PriceSnapshot
         list.Add(storeId);   // обектите идват подредени, затова списъкът остава подреден
     }
 
-    private readonly record struct ProductInfo(int? CanonicalId, decimal? Qty, UnitOfMeasure? Unit);
+    private readonly record struct ProductInfo(int? CanonicalId, UnitOfMeasure? CanonicalUnit, decimal? Qty, UnitOfMeasure? Unit);
+
+    /// <summary>Член за „всеки еквивалент“: с разпознато количество в мерната единица на общия продукт (FR-11).</summary>
+    private static bool IsEquivalentMember(ProductInfo p)
+        => p.CanonicalId is not null && HasQuantity(p) && p.Unit == p.CanonicalUnit;
 
     /// <summary>Записите на един обект: успоредни масиви, подредени по ChainProductId.</summary>
     private sealed class StoreTable
@@ -209,13 +218,11 @@ public sealed class PriceSnapshot
             List<(int ProductId, int Cents, PromoClass? Promo)> rows,
             Dictionary<int, ProductInfo> info)
         {
-            // Повторен запис за същия продукт в същия обект не се очаква; остава последният.
+            // Повторен запис за същия продукт не се очаква; остава първият (по-евтиният).
             var unique = new List<(int ProductId, int Cents, PromoClass? Promo)>(rows.Count);
             foreach (var row in rows)
             {
-                if (unique.Count > 0 && unique[^1].ProductId == row.ProductId)
-                    unique[^1] = row;
-                else
+                if (unique.Count == 0 || unique[^1].ProductId != row.ProductId)
                     unique.Add(row);
             }
 
@@ -223,8 +230,8 @@ public sealed class PriceSnapshot
             for (var j = 0; j < unique.Count; j++)
             {
                 var p = info[unique[j].ProductId];
-                if (p.CanonicalId is { } canonicalId && HasQuantity(p))
-                    canonical.Add((canonicalId, j));
+                if (IsEquivalentMember(p))
+                    canonical.Add((p.CanonicalId!.Value, j));
             }
             canonical.Sort();   // по CanonicalId, после по позиция, т.е. по ChainProductId
 

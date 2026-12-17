@@ -127,7 +127,19 @@ public class BasketOptimizerTests
         Assert.Equal(expected.TotalCost, result.TotalCost);
         Assert.Equal(expected.BasketPrice, result.BasketPrice);
         Assert.Equal(expected.TourKm, result.TourKm, 9);
+        Assert.Equal(expected.BestSingleId, result.BestSingleStoreId);
         Assert.Equal(expected.BestSingleCost, result.BestSingleStoreCost);
+
+        // Всяка позиция е от най-евтиния магазин в K, при равна сума от този с по-малък идентификатор.
+        foreach (var line in result.Lines)
+        {
+            var cheapest = Enumerable.Range(0, prices.StoreIds.Count)
+                .Where(s => expected.StoreIds.Contains(prices.StoreIds[s]) && prices.Cells[line.ItemIndex, s] is not null)
+                .OrderBy(s => prices.Cells[line.ItemIndex, s]!.Cost)
+                .ThenBy(s => prices.StoreIds[s])
+                .First();
+            Assert.Equal(prices.StoreIds[cheapest], line.StoreId);
+        }
         Assert.Equal(expected.BestSingleCost is null ? null : expected.BestSingleCost - expected.TotalCost, result.Savings);
         Assert.Equal(result.TotalCost, result.BasketPrice + result.FuelCost);
         Assert.Equal(result.BasketPrice, result.Lines.Sum(l => l.Sum));
@@ -160,6 +172,39 @@ public class BasketOptimizerTests
         var result = Optimize(c, c.Query(1, OptimizationMode.Walk, maxTourKm: 10));
 
         Assert.Equal([2], result.StoreIdsInVisitOrder);
+    }
+
+    [Fact]
+    public void ToursWithinOneMetre_AreEqual_SoLowestIdWins()
+    {
+        // Обиколката до магазин 4 е с около 0,3 м по-дълга от тази до магазин 9. С точност 1 м двете са равни,
+        // затова печели по-малкият идентификатор, а не по-късата обиколка.
+        var c = BasketCase.Create()
+            .Store(4, 1.00015, 0).Store(9, -1.00004, 0)
+            .Item(3m, 3m);
+
+        var tour4 = 2 * c.RoadKmFromOrigin(4);
+        var tour9 = 2 * c.RoadKmFromOrigin(9);
+        Assert.True(tour4 > tour9);
+        Assert.Equal(Math.Round(tour4, 3), Math.Round(tour9, 3));
+
+        var result = Optimize(c, c.Query(1, OptimizationMode.Walk, maxTourKm: 10));
+
+        Assert.Equal([4], result.StoreIdsInVisitOrder);
+        Assert.Equal(4, result.BestSingleStoreId);
+    }
+
+    [Fact]
+    public void BestSingleStore_FollowsTheSameTieRules()
+    {
+        var c = BasketCase.Create()
+            .Store(1, 2, 0).Store(2, 1, 0)
+            .Item(3m, 3m);
+
+        var result = Optimize(c, c.Query(2, OptimizationMode.Walk, maxTourKm: 10));
+
+        Assert.Equal(2, result.BestSingleStoreId);
+        Assert.Equal(0m, result.Savings);
     }
 
     [Fact]

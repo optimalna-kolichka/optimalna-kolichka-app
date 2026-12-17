@@ -52,6 +52,7 @@ public sealed class BasketOptimizer : IBasketOptimizer
         private int[] _bestOrder = [];
         private int? _bestSingle;
         private decimal _bestSingleCost;
+        private double _bestSingleTour;
 
         public Search(BasketQuery query, PriceMatrix prices, DistanceMatrix distances, IOptimizationObjective objective)
         {
@@ -171,10 +172,13 @@ public sealed class BasketOptimizer : IBasketOptimizer
 
             var cost = _objective.Cost(price, tour);
 
-            if (size == 1 && (_bestSingle is null || cost < _bestSingleCost))
+            // Най-добрият единичен магазин по същите правила (FR-18): по-ниско C, после по-къса обиколка.
+            if (size == 1 && (_bestSingle is null || cost < _bestSingleCost
+                    || (cost == _bestSingleCost && Math.Round(tour, 3) < Math.Round(_bestSingleTour, 3))))
             {
                 _bestSingle = _chosen[0];
                 _bestSingleCost = cost;
+                _bestSingleTour = tour;
             }
 
             // FR-18: по-малко магазини (редът на обхождане), по-къса обиколка с точност 1 м, първото по ред.

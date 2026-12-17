@@ -18,7 +18,7 @@ public class PriceSnapshotCacheTests
             Loads++;
             return PriceSnapshot.BuildAsync(
                 Day,
-                [new SnapshotProduct(1, 100, 1m, UnitOfMeasure.L)],
+                [new SnapshotProduct(1, 100, UnitOfMeasure.L, 1m, UnitOfMeasure.L)],
                 new[] { new SnapshotPrice(10, 1, Price, null), new SnapshotPrice(20, 1, Price + 1, null) }.ToAsyncEnumerable(),
                 ct);
         }

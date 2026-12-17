@@ -77,7 +77,7 @@ public static class DependencyInjection
         services.AddScoped<IPriceRepository, PriceRepository>();
         services.AddSingleton<IPriceSnapshotSource, PriceSnapshotSource>();
         services.AddSingleton<PriceSnapshotCache>();
-        services.AddHostedService<PriceSnapshotStartup>();
+        services.AddHostedService<PriceSnapshotWorker>();
         services.AddSingleton<IBasketOptimizer, BasketOptimizer>();
         return services;
     }
