@@ -31,9 +31,10 @@ public record PriceCell(
 
 /// <summary>
 /// P[i][s] за позиция i и кандидат s. null значи, че позицията липсва в магазина (+∞ в псевдокода от т. 5.2.2).
+/// StoreIds[s] е идентификаторът на s-тия кандидат (колоната s), в реда на CandidateSet.Stores.
 /// Строи се от PriceSnapshotCache.BuildPriceMatrix.
 /// </summary>
-public record PriceMatrix(PriceCell?[,] Cells, DateOnly PricesDate);
+public record PriceMatrix(PriceCell?[,] Cells, IReadOnlyList<int> StoreIds, DateOnly PricesDate);
 
 /// <summary>d[a][b] в км (1,3 × Хаверсин). Индекс 0 е изходната точка.</summary>
 public record DistanceMatrix(double[,] Km);
@@ -41,7 +42,7 @@ public record DistanceMatrix(double[,] Km);
 /// <summary>BasketOutcome е или BasketResult, или BasketFailure.</summary>
 public abstract record BasketOutcome;
 
-/// <summary>Ред „какво откъде“ (FR-19): цена за опаковка, единична цена, брой опаковки, сума.</summary>
+/// <summary>Ред „какво откъде“ (FR-19): цена за опаковка, единична цена, брой опаковки, сума. ItemIndex е индексът в BasketQuery.Items (от 0).</summary>
 public record BasketLine(
     int ItemIndex,
     int StoreId,
