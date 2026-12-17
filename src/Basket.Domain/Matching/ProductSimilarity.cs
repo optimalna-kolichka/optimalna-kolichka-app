@@ -52,7 +52,7 @@ public static class ProductSimilarity
 
     /// <summary>
     /// И в двете имена има дума или число, което липсва в другото („манго“ и „малина“, 2% и 3,6%). Такава двойка не се
-    /// обединява автоматично. Това допълва FR-09 от версия 1.1 на спецификацията.
+    /// обединява автоматично. Правилото е във FR-09 от версия 1.2 на спецификацията.
     /// </summary>
     internal static bool WordsDiffer(string[] a, string[] b) => HasMissingWord(a, b) && HasMissingWord(b, a);
 
