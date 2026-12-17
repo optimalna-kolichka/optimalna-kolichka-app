@@ -68,11 +68,17 @@ public sealed class DailyImportWorker : BackgroundService
         var utcNow = _timeProvider.GetUtcNow();
         var localNow = TimeZoneInfo.ConvertTime(utcNow, _timeZone);
 
+        DateOnly? latestSuccessfulDay;
         List<DateOnly> dueRetries;
 
         await using (var scope = _scopeFactory.CreateAsyncScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+
+            latestSuccessfulDay = await db.ImportRuns
+                .AsNoTracking()
+                .Where(x => x.Status == ImportStatus.Success)
+                .MaxAsync(x => (DateOnly?)x.Day, ct);
 
             dueRetries = await db.ImportRuns
                 .AsNoTracking()
@@ -85,13 +91,32 @@ public sealed class DailyImportWorker : BackgroundService
         }
 
         foreach (var day in dueRetries)
+        {
+            if (latestSuccessfulDay.HasValue &&
+                day <= latestSuccessfulDay.Value)
+            {
+                _logger.LogInformation(
+                    "Skipping retry for {Day}: a newer or same-day successful import already exists.",
+                    day);
+                continue;
+            }
+
             await ExecuteDayAsync(day, ct);
+        }
 
         if (TimeOnly.FromDateTime(localNow.DateTime) < startTime)
             return;
 
         var yesterday = DateOnly.FromDateTime(localNow.DateTime).AddDays(-1);
         var firstDay = yesterday.AddDays(-37);
+
+        var catchUpStart = firstDay;
+
+        if (latestSuccessfulDay.HasValue &&
+            latestSuccessfulDay.Value >= firstDay)
+        {
+            catchUpStart = latestSuccessfulDay.Value.AddDays(1);
+        }
 
         List<DateOnly> existingDays;
 
@@ -101,14 +126,14 @@ public sealed class DailyImportWorker : BackgroundService
 
             existingDays = await db.ImportRuns
                 .AsNoTracking()
-                .Where(x => x.Day >= firstDay && x.Day <= yesterday)
+                .Where(x => x.Day >= catchUpStart && x.Day <= yesterday)
                 .Select(x => x.Day)
                 .ToListAsync(ct);
         }
 
         var existingDaysSet = existingDays.ToHashSet();
 
-        for (var day = firstDay; day <= yesterday; day = day.AddDays(1))
+        for (var day = catchUpStart; day <= yesterday; day = day.AddDays(1))
         {
             ct.ThrowIfCancellationRequested();
 
@@ -119,6 +144,7 @@ public sealed class DailyImportWorker : BackgroundService
             await ExecuteDayAsync(day, ct);
         }
     }
+
 
     private async Task ExecuteDayAsync(DateOnly day, CancellationToken ct)
     {

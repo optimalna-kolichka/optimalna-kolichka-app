@@ -89,7 +89,7 @@ public sealed class DailyImportWorkerTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task ProcessImportsAsync_ShouldSkipDaysThatAlreadyExist()
+    public async Task ProcessImportsAsync_ShouldOnlyImportDaysAfterLatestSuccessfulDay()
     {
         var yesterday = new DateOnly(2026, 12, 15);
         var firstDay = yesterday.AddDays(-37);
@@ -111,8 +111,11 @@ public sealed class DailyImportWorkerTests : IAsyncLifetime
             new TimeOnly(0, 30),
             CancellationToken.None);
 
-        Assert.Equal(37, _retryService.ExecutedDays.Count);
+        Assert.Equal(32, _retryService.ExecutedDays.Count);
         Assert.DoesNotContain(existingDay, _retryService.ExecutedDays);
+        Assert.DoesNotContain(firstDay, _retryService.ExecutedDays);
+        Assert.Contains(existingDay.AddDays(1), _retryService.ExecutedDays);
+        Assert.Contains(yesterday, _retryService.ExecutedDays);
     }
 
     [Fact]
@@ -167,7 +170,7 @@ public sealed class DailyImportWorkerTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task ProcessImportsAsync_ShouldFillGapsBetweenExistingImportDays()
+    public async Task ProcessImportsAsync_ShouldOnlyFillGapsAfterLatestSuccessfulDay()
     {
         var yesterday = new DateOnly(2026, 12, 15);
         var firstDay = yesterday.AddDays(-37);
@@ -199,11 +202,13 @@ public sealed class DailyImportWorkerTests : IAsyncLifetime
             new TimeOnly(0, 30),
             CancellationToken.None);
 
-        Assert.Equal(36, _retryService.ExecutedDays.Count);
+        Assert.Equal(22, _retryService.ExecutedDays.Count);
+
         Assert.DoesNotContain(firstExistingDay, _retryService.ExecutedDays);
         Assert.DoesNotContain(secondExistingDay, _retryService.ExecutedDays);
+        Assert.DoesNotContain(firstDay, _retryService.ExecutedDays);
 
-        Assert.Contains(firstDay, _retryService.ExecutedDays);
+        Assert.Contains(secondExistingDay.AddDays(1), _retryService.ExecutedDays);
         Assert.Contains(yesterday, _retryService.ExecutedDays);
     }
 
@@ -229,6 +234,50 @@ public sealed class DailyImportWorkerTests : IAsyncLifetime
         await worker.StopAsync(CancellationToken.None);
 
         Assert.Empty(_retryService.ExecutedDays);
+    }
+    [Fact]
+    public async Task ProcessImportsAsync_ShouldSkipPendingRetriesBeforeLatestSuccessfulDay()
+    {
+        var oldDay = new DateOnly(2026, 12, 13);
+        var latestSuccessfulDay = new DateOnly(2026, 12, 14);
+        var nextDay = new DateOnly(2026, 12, 15);
+
+        _db.ImportRuns.AddRange(
+            new ImportRunEntity
+            {
+                Day = oldDay,
+                Status = ImportStatus.Pending,
+                Attempts = 2,
+                NextAttemptAt = _timeProvider.GetUtcNow().AddMinutes(-1),
+                Rejected = "{}"
+            },
+            new ImportRunEntity
+            {
+                Day = latestSuccessfulDay,
+                Status = ImportStatus.Success,
+                Attempts = 1,
+                Rejected = "{}"
+            },
+            new ImportRunEntity
+            {
+                Day = nextDay,
+                Status = ImportStatus.Pending,
+                Attempts = 1,
+                NextAttemptAt = _timeProvider.GetUtcNow().AddMinutes(-1),
+                Rejected = "{}"
+            });
+
+        await _db.SaveChangesAsync();
+
+        var worker = CreateWorker();
+
+        await worker.ProcessImportsAsync(
+            new TimeOnly(0, 30),
+            CancellationToken.None);
+
+        Assert.DoesNotContain(oldDay, _retryService.ExecutedDays);
+        Assert.Contains(nextDay, _retryService.ExecutedDays);
+        Assert.Single(_retryService.ExecutedDays);
     }
 
     private sealed class FakeImportRetryService : IImportRetryService
