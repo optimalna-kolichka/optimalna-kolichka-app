@@ -1,6 +1,8 @@
 
 using Basket.Domain.Interfaces;
 using Basket.Domain.Matching;
+using Basket.Domain.Optimization;
+using Basket.Domain.Snapshot;
 using Basket.Infrastructure.Data;
 using Basket.Infrastructure.ExternalClients;
 using Basket.Infrastructure.Geo;
@@ -10,6 +12,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Basket.Infrastructure.Import;
 using Basket.Infrastructure.Repositories;
+using Basket.Infrastructure.Snapshot;
 
 namespace Basket.Infrastructure;
 
@@ -69,6 +72,13 @@ public static class DependencyInjection
 
         services.AddSingleton<StoreLocator>();
         services.AddSingleton<IStoreLocator>(sp => sp.GetRequiredService<StoreLocator>());
+
+        // Цените в паметта и оптимизаторът (т. 4.1.2, 4.1.3).
+        services.AddScoped<IPriceRepository, PriceRepository>();
+        services.AddSingleton<IPriceSnapshotSource, PriceSnapshotSource>();
+        services.AddSingleton<PriceSnapshotCache>();
+        services.AddHostedService<PriceSnapshotStartup>();
+        services.AddSingleton<IBasketOptimizer, BasketOptimizer>();
         return services;
     }
 }

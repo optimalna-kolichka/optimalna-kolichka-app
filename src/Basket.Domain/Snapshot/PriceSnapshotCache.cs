@@ -4,14 +4,62 @@ namespace Basket.Domain.Snapshot;
 
 /// <summary>
 /// Последните цени в паметта (т. 4.1.2, т. 2.1.4). Singleton клас без отделен интерфейс.
-/// Без тестовите вериги; новата снимка се строи настрана и се подменя с Interlocked.Exchange.
+/// Без тестовите вериги; новата снимка се строи настрана и се подменя с Interlocked.Exchange,
+/// затова заявка, започнала преди подмяната, довършва със старата снимка.
 /// </summary>
-public class PriceSnapshotCache
+public class PriceSnapshotCache(IPriceSnapshotSource source)
 {
-    public DateOnly PricesDate => throw new NotImplementedException();
+    private PriceSnapshot? _current;
+    private readonly SemaphoreSlim _reload = new(1, 1);
 
+    /// <summary>Вдига се след всяка подмяна (например за да се опресни мрежата на StoreLocator).</summary>
+    public event Func<CancellationToken, Task>? Swapped;
+
+    /// <summary>Заредена ли е поне една снимка.</summary>
+    public bool IsLoaded => Volatile.Read(ref _current) is not null;
+
+    /// <summary>Последният внесен ден; null преди първото зареждане или без внесени цени.</summary>
+    public DateOnly? PricesDate => Current.PricesDate;
+
+    /// <summary>Текущата снимка; празна, докато не е заредена.</summary>
+    public PriceSnapshot Current => Volatile.Read(ref _current) ?? PriceSnapshot.Empty;
+
+    /// <summary>P[i][s] за позициите и кандидатите, в реда на stores.Stores (FR-15).</summary>
     public PriceMatrix BuildPriceMatrix(IReadOnlyList<BasketItem> items, CandidateSet stores)
-        => throw new NotImplementedException();
+    {
+        var snapshot = Current;
+        if (snapshot.PricesDate is not { } pricesDate)
+            throw new InvalidOperationException("Цените още не са заредени.");
 
-    public Task ReloadAsync(CancellationToken ct) => throw new NotImplementedException();
+        var cells = new PriceCell?[items.Count, stores.Stores.Count];
+        for (var s = 0; s < stores.Stores.Count; s++)
+        {
+            var storeId = stores.Stores[s].StoreId;
+            for (var i = 0; i < items.Count; i++)
+                cells[i, s] = snapshot.Cell(storeId, items[i]);
+        }
+
+        return new PriceMatrix(cells, stores.Stores.Select(c => c.StoreId).ToArray(), pricesDate);
+    }
+
+    /// <summary>Зарежда нова снимка и я подменя наведнъж; едновременните презареждания вървят едно след друго.</summary>
+    public async Task ReloadAsync(CancellationToken ct)
+    {
+        await _reload.WaitAsync(ct);
+        try
+        {
+            var fresh = await source.LoadAsync(ct);
+            Interlocked.Exchange(ref _current, fresh);
+        }
+        finally
+        {
+            _reload.Release();
+        }
+
+        if (Swapped is { } handlers)
+        {
+            foreach (var handler in handlers.GetInvocationList().Cast<Func<CancellationToken, Task>>())
+                await handler(ct);
+        }
+    }
 }

@@ -1,11 +1,22 @@
 using Basket.Domain.Models;
+using Basket.Domain.Snapshot;
 
 namespace Basket.Domain.Interfaces;
 
 // Достъпът до базата е зад репозитории (т. 4.2.1). Реализациите са в Basket.Infrastructure/Repositories.
 // В тестовете се заменят с Moq. Методите се добавят заедно с модула, който ги ползва.
 
-public interface IPriceRepository { }
+public interface IPriceRepository
+{
+    /// <summary>Последният внесен ден (ChainImportDays), както в /api/status; null без внесени дни.</summary>
+    Task<DateOnly?> GetLastImportedDayAsync(CancellationToken ct);
+
+    /// <summary>Продуктите на нетестовите вериги с общия продукт и количеството (за снимката, т. 4.1.2).</summary>
+    Task<IReadOnlyList<SnapshotProduct>> GetSnapshotProductsAsync(CancellationToken ct);
+
+    /// <summary>Отворените интервали (ToDay = NULL) на нетестовите вериги, поточно, с ефективната цена.</summary>
+    IAsyncEnumerable<SnapshotPrice> StreamCurrentPricesAsync(CancellationToken ct);
+}
 
 public interface IProductRepository
 {
