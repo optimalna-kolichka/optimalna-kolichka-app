@@ -655,7 +655,8 @@ public sealed class PriceImportStage
                 "Rows" = EXCLUDED."Rows",
                 "Rejected" = EXCLUDED."Rejected",
                 "StoresNoGeo" = EXCLUDED."StoresNoGeo",
-                "Error" = NULL;
+                "Error" = NULL,
+                "NextAttemptAt" = NULL;
             """;
 
         await using (var runCommand = new NpgsqlCommand(
