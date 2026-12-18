@@ -166,9 +166,10 @@ public sealed class PriceImporter : IPriceImporter
       : ImportStatus.Incomplete;
 
             string? importError = completeness.IsComplete
-                ? null
-                : $"Archive is incomplete. Received {completeness.Chains} chains " +
-                  $"and {completeness.Stores} stores. Some previously imported chains may be missing.";
+    ? null
+    : $"Archive is incomplete. Received {completeness.Chains} chains " +
+      $"and {completeness.Stores} stores. " +
+      "Previously imported chains or stores are missing.";
             await _stage.PrepareReimportDayAsync(
                 day, connection, transaction, ct);
 

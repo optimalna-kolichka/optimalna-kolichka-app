@@ -478,7 +478,6 @@ public sealed class PriceImportStageIntegrationTests : IAsyncLifetime
 
         var ids = await SeedBaseDataAsync(connection, transaction);
 
-        // Evidentiramo jučerašnji uspešan import.
         await using (var previousImport = new NpgsqlCommand(
             """
         INSERT INTO "ChainImportDays" ("ChainId", "Day", "Rows")
@@ -504,8 +503,6 @@ public sealed class PriceImportStageIntegrationTests : IAsyncLifetime
         var stage = new PriceImportStage();
         await stage.CreateAsync(
             connection, transaction, CancellationToken.None);
-
-        // Današnji arhiv sadrži drugu prodavnicu umesto jučerašnje.
         await using (var newStore = new NpgsqlCommand(
             """
         INSERT INTO "PriceImportStage"
@@ -532,7 +529,7 @@ public sealed class PriceImportStageIntegrationTests : IAsyncLifetime
             transaction,
             CancellationToken.None);
 
-        Assert.True(completeness.IsComplete);
+        Assert.False(completeness.IsComplete);
         Assert.Equal(1, completeness.Chains);
         Assert.Equal(1, completeness.Stores);
         Assert.Equal(1, completeness.StoresNoGeo);
@@ -1214,5 +1211,35 @@ public sealed class PriceImportStageIntegrationTests : IAsyncLifetime
 
         Assert.False(await reader.ReadAsync());
     }
+
+    [Fact]
+    public async Task First_import_without_historical_data_is_marked_as_complete()
+    {
+        await using var connection = await OpenConnectionAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+
+        var stage = new PriceImportStage();
+
+        await CreateStageWithRowAsync(
+            stage,
+            connection,
+            transaction);
+
+        var day = new DateOnly(2026, 12, 18);
+
+        var completeness = await stage.CheckCompletenessAsync(
+            day,
+            connection,
+            transaction,
+            CancellationToken.None);
+
+        Assert.True(completeness.IsComplete);
+        Assert.Equal(1, completeness.Chains);
+        Assert.Equal(1, completeness.Stores);
+        Assert.Equal(1, completeness.StoresNoGeo);
+
+        await transaction.RollbackAsync();
+    }
+
 
 }
