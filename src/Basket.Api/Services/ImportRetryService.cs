@@ -1,4 +1,6 @@
 
+using System.Diagnostics;
+using Basket.Domain.Snapshot;
 using Basket.Domain.Interfaces;
 using Basket.Domain.Models;
 using Basket.Infrastructure.Data;
@@ -14,33 +16,35 @@ public sealed class ImportRetryService : IImportRetryService
     private static readonly TimeSpan[] RetryDelays =
     [
         TimeSpan.FromHours(2),
-    TimeSpan.FromHours(2),
-    TimeSpan.FromHours(2)
+        TimeSpan.FromHours(2),
+        TimeSpan.FromHours(2)
     ];
 
     private readonly AppDbContext _db;
     private readonly IPriceImporter _importer;
+    private readonly IProductMatcher _productMatcher;
+    private readonly PriceSnapshotCache _snapshotCache;
     private readonly ILogger<ImportRetryService> _logger;
 
     public ImportRetryService(
         AppDbContext db,
         IPriceImporter importer,
+        IProductMatcher productMatcher,
+        PriceSnapshotCache snapshotCache,
         ILogger<ImportRetryService> logger)
     {
         _db = db;
         _importer = importer;
+        _productMatcher = productMatcher;
+        _snapshotCache = snapshotCache;
         _logger = logger;
     }
 
     public Task ExecuteAttemptAsync(DateOnly day, CancellationToken ct)
-    {
-        return ExecuteAttemptCoreAsync(day, false, ct);
-    }
+        => ExecuteAttemptCoreAsync(day, false, ct);
 
     public Task RetryIncompleteAsync(DateOnly day, CancellationToken ct)
-    {
-        return ExecuteAttemptCoreAsync(day, true, ct);
-    }
+        => ExecuteAttemptCoreAsync(day, true, ct);
 
     private async Task ExecuteAttemptCoreAsync(
         DateOnly day,
@@ -101,8 +105,13 @@ public sealed class ImportRetryService : IImportRetryService
             "Starting import for {Day}. Attempt {Attempt}/{MaxAttempts}.",
             day, attempt, MaxAttempts);
 
+        long importStartedAt = 0;
+        var importCommitted = false;
+
         try
         {
+            importStartedAt = Stopwatch.GetTimestamp();
+
             var result = await _importer.ImportDayAsync(day, ct);
 
             run.Status = result.Status;
@@ -118,6 +127,9 @@ public sealed class ImportRetryService : IImportRetryService
                 ScheduleRetry(run, attempt);
 
             await _db.SaveChangesAsync(ct);
+
+            importCommitted =
+                result.Status is ImportStatus.Success or ImportStatus.Incomplete;
 
             _logger.LogInformation(
                 "Import for {Day} finished with status {Status}.",
@@ -137,6 +149,74 @@ public sealed class ImportRetryService : IImportRetryService
                 ex,
                 "Import for {Day} failed on attempt {Attempt}/{MaxAttempts}.",
                 day, attempt, MaxAttempts);
+
+            return;
+        }
+
+        // Snapshot refresh is deliberately outside the import retry block.
+        if (importCommitted)
+            await RefreshSnapshotAsync(day, importStartedAt, ct);
+
+        // Matching failure must not invalidate an already committed import.
+        if (importCommitted)
+            await RunProductMatchingAsync(day, ct);
+    }
+
+    private async Task RefreshSnapshotAsync(
+        DateOnly day,
+        long importStartedAt,
+        CancellationToken ct)
+    {
+        try
+        {
+            await _snapshotCache.ReloadAsync(ct, () =>
+            {
+                var elapsed = Stopwatch.GetElapsedTime(importStartedAt);
+
+                _logger.LogInformation(
+                    "NFR-02: Import-to-snapshot time for {Day}: " +
+                    "{ElapsedSeconds:F2}s. Target: 600s. Within target: {WithinTarget}.",
+                    day,
+                    elapsed.TotalSeconds,
+                    elapsed <= TimeSpan.FromMinutes(10));
+            });
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(
+                ex,
+                "Snapshot refresh failed after committed import for {Day}.",
+                day);
+        }
+    }
+
+    private async Task RunProductMatchingAsync(
+        DateOnly day,
+        CancellationToken ct)
+    {
+        try
+        {
+            await _productMatcher.MatchNewProductsAsync(day, ct);
+
+            _logger.LogInformation(
+                "Product matching for {Day} finished successfully.",
+                day);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(
+                ex,
+                "Product matching failed after import for {Day}. " +
+                "The imported prices remain committed.",
+                day);
         }
     }
 

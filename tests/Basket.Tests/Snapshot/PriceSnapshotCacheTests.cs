@@ -1,3 +1,4 @@
+
 using Basket.Domain.Models;
 using Basket.Domain.Snapshot;
 
@@ -76,6 +77,39 @@ public class PriceSnapshotCacheTests
         Assert.Equal(5.00m, cache.Current.Cell(10, item)!.Cost);
         Assert.Equal(Day.AddDays(1), cache.PricesDate);
         Assert.Equal(2, source.Loads);
+    }
+
+    [Fact]
+    public async Task Reload_AfterExchangeCallback_SeesNewSnapshot()
+    {
+        var source = new FakeSource();
+        var cache = new PriceSnapshotCache(source);
+
+        await cache.ReloadAsync(CancellationToken.None);
+        var oldSnapshot = cache.Current;
+
+        source.Price = 5.00m;
+        source.Day = Day.AddDays(1);
+
+        var callbackCalls = 0;
+        PriceSnapshot? snapshotSeenByCallback = null;
+
+        await cache.ReloadAsync(
+            CancellationToken.None,
+            () =>
+            {
+                callbackCalls++;
+                snapshotSeenByCallback = cache.Current;
+            });
+
+        var item = new BasketItem(1, null, false, 1);
+
+        Assert.Equal(1, callbackCalls);
+        Assert.NotNull(snapshotSeenByCallback);
+        Assert.NotSame(oldSnapshot, snapshotSeenByCallback);
+        Assert.Same(cache.Current, snapshotSeenByCallback);
+        Assert.Equal(5.00m, snapshotSeenByCallback.Cell(10, item)!.Cost);
+        Assert.Equal(Day.AddDays(1), snapshotSeenByCallback.PricesDate);
     }
 
     [Fact]

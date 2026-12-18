@@ -43,13 +43,19 @@ public class PriceSnapshotCache(IPriceSnapshotSource source)
     }
 
     /// <summary>Зарежда нова снимка и я подменя наведнъж; едновременните презареждания вървят едно след друго.</summary>
-    public async Task ReloadAsync(CancellationToken ct)
+
+    public async Task ReloadAsync(
+        CancellationToken ct,
+        Action? afterExchange = null)
     {
         await _reload.WaitAsync(ct);
         try
         {
             var fresh = await source.LoadAsync(ct);
             Interlocked.Exchange(ref _current, fresh);
+
+            // Izvršava se odmah nakon stvarne zamene snapshot-a.
+            afterExchange?.Invoke();
         }
         finally
         {
@@ -58,8 +64,12 @@ public class PriceSnapshotCache(IPriceSnapshotSource source)
 
         if (Swapped is { } handlers)
         {
-            foreach (var handler in handlers.GetInvocationList().Cast<Func<CancellationToken, Task>>())
+            foreach (var handler in handlers.GetInvocationList()
+                         .Cast<Func<CancellationToken, Task>>())
+            {
                 await handler(ct);
+            }
         }
     }
+
 }

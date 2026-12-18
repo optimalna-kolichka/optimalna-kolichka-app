@@ -161,36 +161,14 @@ public sealed class PriceImporter : IPriceImporter
             completeness = await _stage.CheckCompletenessAsync(
                 day, connection, transaction, ct);
 
-            if (!completeness.IsComplete)
-            {
-                await transaction.RollbackAsync(CancellationToken.None);
+            var importStatus = completeness.IsComplete
+      ? ImportStatus.Success
+      : ImportStatus.Incomplete;
 
-                await using var incompleteTransaction =
-                    await connection.BeginTransactionAsync(ct);
-
-                await _stage.RecordIncompleteImportAsync(
-                    day,
-                    rows,
-                    rejected,
-                    completeness,
-                    connection,
-                    incompleteTransaction,
-                    ct);
-
-                await incompleteTransaction.CommitAsync(ct);
-
-                return new ImportResult(
-                    day,
-                    ImportStatus.Incomplete,
-                    0,
-                    completeness.Chains,
-                    completeness.Stores,
-                    rows,
-                    rejected,
-                    completeness.StoresNoGeo,
-                    "Chain/store counts differ from the previous calendar day.");
-            }
-
+            string? importError = completeness.IsComplete
+                ? null
+                : $"Archive is incomplete. Received {completeness.Chains} chains " +
+                  $"and {completeness.Stores} stores. Some previously imported chains may be missing.";
             await _stage.PrepareReimportDayAsync(
                 day, connection, transaction, ct);
 
@@ -214,12 +192,14 @@ public sealed class PriceImporter : IPriceImporter
                 day, connection, transaction, ct);
 
             var result = await _stage.RecordDailyImportAsync(
-                day,
-                rows,
-                rejected,
-                connection,
-                transaction,
-                ct);
+     day,
+     rows,
+     rejected,
+     connection,
+     transaction,
+     ct,
+     importStatus,
+     importError);
 
             await transaction.CommitAsync(ct);
 

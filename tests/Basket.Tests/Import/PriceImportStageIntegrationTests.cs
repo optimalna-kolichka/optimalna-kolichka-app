@@ -586,8 +586,12 @@ public sealed class PriceImportStageIntegrationTests : IAsyncLifetime
         await transaction.RollbackAsync();
     }
 
-    [Fact]
-    public async Task Download_failure_does_not_modify_existing_prices()
+    [Theory]
+    [InlineData("404")]
+    [InlineData("timeout")]
+    [InlineData("corrupt-zip")]
+    public async Task Kzp_failure_or_corrupt_archive_does_not_modify_existing_prices(
+        string scenario)
     {
         var day = new DateOnly(2026, 12, 14);
 
@@ -598,10 +602,10 @@ public sealed class PriceImportStageIntegrationTests : IAsyncLifetime
 
         await using (var seedPrice = new NpgsqlCommand(
             """
-        INSERT INTO "PriceIntervals"
-        ("StoreId", "ChainProductId", "FromDay", "ToDay", "Retail", "Promo")
-        VALUES (@store, @product, DATE '2026-12-13', NULL, 10, NULL);
-        """,
+            INSERT INTO "PriceIntervals"
+            ("StoreId", "ChainProductId", "FromDay", "ToDay", "Retail", "Promo")
+            VALUES (@store, @product, DATE '2026-12-13', NULL, 10, NULL);
+            """,
             connection,
             transaction))
         {
@@ -614,11 +618,32 @@ public sealed class PriceImportStageIntegrationTests : IAsyncLifetime
 
         var kzpClient = new Mock<IKzpOpenDataClient>();
 
-        kzpClient
-            .Setup(x => x.DownloadArchiveAsync(
-                day,
-                It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new HttpRequestException("404 Not Found"));
+        switch (scenario)
+        {
+            case "404":
+                kzpClient
+                    .Setup(x => x.DownloadArchiveAsync(
+                        day,
+                        It.IsAny<CancellationToken>()))
+                    .ThrowsAsync(new HttpRequestException("404 Not Found"));
+                break;
+
+            case "timeout":
+                kzpClient
+                    .Setup(x => x.DownloadArchiveAsync(
+                        day,
+                        It.IsAny<CancellationToken>()))
+                    .ThrowsAsync(new TaskCanceledException("Request timed out"));
+                break;
+
+            case "corrupt-zip":
+                kzpClient
+                    .Setup(x => x.DownloadArchiveAsync(
+                        day,
+                        It.IsAny<CancellationToken>()))
+                    .ReturnsAsync(new byte[] { 1, 2, 3, 4 });
+                break;
+        }
 
         await using var db = CreateDbContext();
 
@@ -630,21 +655,40 @@ public sealed class PriceImportStageIntegrationTests : IAsyncLifetime
                 new KzpRowValidator()),
             new PriceImportStage());
 
-        await Assert.ThrowsAsync<HttpRequestException>(
-            () => importer.ImportDayAsync(
-                day,
-                CancellationToken.None));
+        switch (scenario)
+        {
+            case "404":
+                await Assert.ThrowsAsync<HttpRequestException>(
+                    () => importer.ImportDayAsync(
+                        day,
+                        CancellationToken.None));
+                break;
+
+            case "timeout":
+                await Assert.ThrowsAsync<TaskCanceledException>(
+                    () => importer.ImportDayAsync(
+                        day,
+                        CancellationToken.None));
+                break;
+
+            case "corrupt-zip":
+                await Assert.ThrowsAsync<InvalidDataException>(
+                    () => importer.ImportDayAsync(
+                        day,
+                        CancellationToken.None));
+                break;
+        }
 
         await using var verifyConnection = await OpenConnectionAsync();
 
         await using var verifyCommand = new NpgsqlCommand(
             """
-        SELECT "Retail"
-        FROM "PriceIntervals"
-        WHERE "StoreId" = @store
-          AND "ChainProductId" = @product
-          AND "ToDay" IS NULL;
-        """,
+            SELECT "Retail"
+            FROM "PriceIntervals"
+            WHERE "StoreId" = @store
+              AND "ChainProductId" = @product
+              AND "ToDay" IS NULL;
+            """,
             verifyConnection);
 
         verifyCommand.Parameters.AddWithValue("store", ids.StoreId);
@@ -660,6 +704,283 @@ public sealed class PriceImportStageIntegrationTests : IAsyncLifetime
                 day,
                 It.IsAny<CancellationToken>()),
             Times.Once);
+    }
+
+
+    [Fact]
+
+    public async Task Missing_chain_keeps_its_existing_active_prices()
+    {
+        await using var connection = await OpenConnectionAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+
+        var ids = await SeedBaseDataAsync(connection, transaction);
+
+        int secondChainId;
+        int secondStoreId;
+        int secondProductId;
+
+        await using (var command = new NpgsqlCommand(
+            """
+        INSERT INTO "Chains" ("Name", "IsTest")
+        VALUES ('Second Chain_987654321', FALSE)
+        RETURNING "Id";
+        """,
+            connection,
+            transaction))
+        {
+            secondChainId = Convert.ToInt32(await command.ExecuteScalarAsync());
+        }
+
+        await using (var command = new NpgsqlCommand(
+            """
+        INSERT INTO "Stores"
+        ("ChainId", "KzpObjectName", "Address", "Ekatte", "GeoStatus")
+        VALUES (@chain, 'Second Store', '', '54321', 0)
+        RETURNING "Id";
+        """,
+            connection,
+            transaction))
+        {
+            command.Parameters.AddWithValue("chain", secondChainId);
+            secondStoreId = Convert.ToInt32(await command.ExecuteScalarAsync());
+        }
+
+        await using (var command = new NpgsqlCommand(
+            """
+        INSERT INTO "ChainProducts"
+        ("ChainId", "Code", "Name", "Category")
+        VALUES (@chain, '200', 'Second Product', 1)
+        RETURNING "Id";
+        """,
+            connection,
+            transaction))
+        {
+            command.Parameters.AddWithValue("chain", secondChainId);
+            secondProductId = Convert.ToInt32(await command.ExecuteScalarAsync());
+        }
+
+        // Evidentiramo da su oba lanca i obe prodavnice
+        // bili prisutni prethodnog dana.
+        await using (var presence = new NpgsqlCommand(
+            """
+        INSERT INTO "ChainImportDays" ("ChainId", "Day", "Rows")
+        VALUES
+            (@chainA, DATE '2026-12-13', 1),
+            (@chainB, DATE '2026-12-13', 1);
+
+        INSERT INTO "StoreImportDays" ("StoreId", "Day")
+        VALUES
+            (@storeA, DATE '2026-12-13'),
+            (@storeB, DATE '2026-12-13');
+        """,
+            connection,
+            transaction))
+        {
+            presence.Parameters.AddWithValue("chainA", ids.ChainId);
+            presence.Parameters.AddWithValue("chainB", secondChainId);
+            presence.Parameters.AddWithValue("storeA", ids.StoreId);
+            presence.Parameters.AddWithValue("storeB", secondStoreId);
+
+            await presence.ExecuteNonQueryAsync();
+        }
+
+        await using (var command = new NpgsqlCommand(
+            """
+        INSERT INTO "PriceIntervals"
+        ("StoreId", "ChainProductId", "FromDay", "ToDay", "Retail", "Promo")
+        VALUES
+            (@storeA, @productA, DATE '2026-12-13', NULL, 10, NULL),
+            (@storeB, @productB, DATE '2026-12-13', NULL, 20, NULL);
+        """,
+            connection,
+            transaction))
+        {
+            command.Parameters.AddWithValue("storeA", ids.StoreId);
+            command.Parameters.AddWithValue("productA", ids.ProductId);
+            command.Parameters.AddWithValue("storeB", secondStoreId);
+            command.Parameters.AddWithValue("productB", secondProductId);
+
+            await command.ExecuteNonQueryAsync();
+        }
+
+        var stage = new PriceImportStage();
+
+        await CreateStageWithRowAsync(
+            stage,
+            connection,
+            transaction,
+            retail: 12m);
+
+        await stage.MergePricesAsync(
+            new DateOnly(2026, 12, 14),
+            connection,
+            transaction,
+            CancellationToken.None);
+
+        await transaction.CommitAsync();
+
+        await using var verifyConnection = await OpenConnectionAsync();
+
+        await using var verifyCommand = new NpgsqlCommand(
+            """
+        SELECT "Retail", "ToDay"
+        FROM "PriceIntervals"
+        WHERE "StoreId" = @store
+          AND "ChainProductId" = @product
+        ORDER BY "FromDay" DESC
+        LIMIT 1;
+        """,
+            verifyConnection);
+
+        verifyCommand.Parameters.AddWithValue("store", secondStoreId);
+        verifyCommand.Parameters.AddWithValue("product", secondProductId);
+
+        await using var reader = await verifyCommand.ExecuteReaderAsync();
+
+        Assert.True(await reader.ReadAsync());
+        Assert.Equal(20m, reader.GetDecimal(0));
+        Assert.True(reader.IsDBNull(1));
+    }
+
+
+    [Fact]
+    public async Task Missing_store_closes_prices_after_seven_days()
+    {
+        await using var connection = await OpenConnectionAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+
+        var ids = await SeedBaseDataAsync(connection, transaction);
+
+        int secondChainId;
+        int secondStoreId;
+        int secondProductId;
+
+        await using (var command = new NpgsqlCommand(
+            """
+        INSERT INTO "Chains" ("Name", "IsTest")
+        VALUES ('Second Chain_987654321', FALSE)
+        RETURNING "Id";
+        """,
+            connection,
+            transaction))
+        {
+            secondChainId = Convert.ToInt32(await command.ExecuteScalarAsync());
+        }
+
+        await using (var command = new NpgsqlCommand(
+            """
+        INSERT INTO "Stores"
+        ("ChainId", "KzpObjectName", "Address", "Ekatte", "GeoStatus")
+        VALUES (@chain, 'Second Store', '', '54321', 0)
+        RETURNING "Id";
+        """,
+            connection,
+            transaction))
+        {
+            command.Parameters.AddWithValue("chain", secondChainId);
+            secondStoreId = Convert.ToInt32(await command.ExecuteScalarAsync());
+        }
+
+        await using (var command = new NpgsqlCommand(
+            """
+        INSERT INTO "ChainProducts"
+        ("ChainId", "Code", "Name", "Category")
+        VALUES (@chain, '200', 'Second Product', 1)
+        RETURNING "Id";
+        """,
+            connection,
+            transaction))
+        {
+            command.Parameters.AddWithValue("chain", secondChainId);
+            secondProductId = Convert.ToInt32(await command.ExecuteScalarAsync());
+        }
+
+        // Evidentiramo prisustvo oba lanca.
+        // Prva prodavnica je bila prisutna 13.12,
+        // druga prodavnica poslednji put 06.12.
+        await using (var presence = new NpgsqlCommand(
+            """
+        INSERT INTO "ChainImportDays" ("ChainId", "Day", "Rows")
+        VALUES
+            (@chainA, DATE '2026-12-13', 1),
+            (@chainB, DATE '2026-12-13', 1);
+
+        INSERT INTO "StoreImportDays" ("StoreId", "Day")
+        VALUES
+            (@storeA, DATE '2026-12-13'),
+            (@storeB, DATE '2026-12-06');
+        """,
+            connection,
+            transaction))
+        {
+            presence.Parameters.AddWithValue("chainA", ids.ChainId);
+            presence.Parameters.AddWithValue("chainB", secondChainId);
+            presence.Parameters.AddWithValue("storeA", ids.StoreId);
+            presence.Parameters.AddWithValue("storeB", secondStoreId);
+
+            await presence.ExecuteNonQueryAsync();
+        }
+
+        await using (var command = new NpgsqlCommand(
+            """
+        INSERT INTO "PriceIntervals"
+        ("StoreId", "ChainProductId", "FromDay", "ToDay", "Retail", "Promo")
+        VALUES
+            (@storeA, @productA, DATE '2026-12-13', NULL, 10, NULL),
+            (@storeB, @productB, DATE '2026-12-13', NULL, 20, NULL);
+        """,
+            connection,
+            transaction))
+        {
+            command.Parameters.AddWithValue("storeA", ids.StoreId);
+            command.Parameters.AddWithValue("productA", ids.ProductId);
+            command.Parameters.AddWithValue("storeB", secondStoreId);
+            command.Parameters.AddWithValue("productB", secondProductId);
+
+            await command.ExecuteNonQueryAsync();
+        }
+
+        var stage = new PriceImportStage();
+
+        await CreateStageWithRowAsync(
+            stage,
+            connection,
+            transaction,
+            retail: 12m);
+
+        await stage.MergePricesAsync(
+            new DateOnly(2026, 12, 14),
+            connection,
+            transaction,
+            CancellationToken.None);
+
+        await transaction.CommitAsync();
+
+        await using var verifyConnection = await OpenConnectionAsync();
+
+        await using var verifyCommand = new NpgsqlCommand(
+            """
+        SELECT "Retail", "ToDay"
+        FROM "PriceIntervals"
+        WHERE "StoreId" = @store
+          AND "ChainProductId" = @product
+        ORDER BY "FromDay" DESC
+        LIMIT 1;
+        """,
+            verifyConnection);
+
+        verifyCommand.Parameters.AddWithValue("store", secondStoreId);
+        verifyCommand.Parameters.AddWithValue("product", secondProductId);
+
+        await using var reader = await verifyCommand.ExecuteReaderAsync();
+
+        Assert.True(await reader.ReadAsync());
+        Assert.Equal(20m, reader.GetDecimal(0));
+        Assert.False(reader.IsDBNull(1));
+        Assert.Equal(
+            new DateOnly(2026, 12, 13),
+            reader.GetFieldValue<DateOnly>(1));
     }
 
 

@@ -90,14 +90,17 @@ public sealed class DailyImportWorker : BackgroundService
                 .ToListAsync(ct);
         }
 
+        // Retry samo za dane posle poslednjeg uspešnog importa.
         foreach (var day in dueRetries)
         {
             if (latestSuccessfulDay.HasValue &&
                 day <= latestSuccessfulDay.Value)
             {
                 _logger.LogInformation(
-                    "Skipping retry for {Day}: a newer or same-day successful import already exists.",
-                    day);
+                    "Skipping retry for {Day}: latest successful import is {LatestSuccessfulDay}.",
+                    day,
+                    latestSuccessfulDay.Value);
+
                 continue;
             }
 
@@ -140,10 +143,14 @@ public sealed class DailyImportWorker : BackgroundService
             if (existingDaysSet.Contains(day))
                 continue;
 
-            _logger.LogInformation("Starting catch-up import for {Day}.", day);
+            _logger.LogInformation(
+                "Starting catch-up import for {Day}.",
+                day);
+
             await ExecuteDayAsync(day, ct);
         }
     }
+
 
 
     private async Task ExecuteDayAsync(DateOnly day, CancellationToken ct)

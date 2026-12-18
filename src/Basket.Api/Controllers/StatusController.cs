@@ -32,8 +32,9 @@ public class StatusController(AppDbContext db) : ControllerBase
                 .CountAsync(day => day < pricesDate.Value, ct);
         }
 
-        var yesterday = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(-1);
-
+        var sofiaTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Europe/Sofia");
+        var sofiaNow = TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, sofiaTimeZone);
+        var yesterday = DateOnly.FromDateTime(sofiaNow.DateTime).AddDays(-1);
         return Ok(new
         {
             pricesDate,

@@ -2,6 +2,7 @@
 using Basket.Api.Services;
 using Basket.Domain.Interfaces;
 using Basket.Domain.Models;
+using Basket.Domain.Snapshot;
 using Basket.Infrastructure.Data;
 using Basket.Infrastructure.Data.Entities;
 using Microsoft.EntityFrameworkCore;
@@ -46,11 +47,23 @@ public sealed class ImportRetryServiceTests : IAsyncLifetime
 
     private static ImportRetryService CreateService(
         AppDbContext db,
-        Mock<IPriceImporter> importer)
+        Mock<IPriceImporter> importer,
+        Mock<IProductMatcher>? matcher = null,
+        Mock<IPriceSnapshotSource>? snapshotSource = null)
     {
+        snapshotSource ??= new Mock<IPriceSnapshotSource>();
+
+        snapshotSource
+            .Setup(x => x.LoadAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(PriceSnapshot.Empty);
+
+        var snapshotCache = new PriceSnapshotCache(snapshotSource.Object);
+
         return new ImportRetryService(
             db,
             importer.Object,
+            matcher?.Object ?? Mock.Of<IProductMatcher>(),
+            snapshotCache,
             Mock.Of<ILogger<ImportRetryService>>());
     }
 
@@ -80,14 +93,25 @@ public sealed class ImportRetryServiceTests : IAsyncLifetime
         var day = new DateOnly(2026, 12, 15);
 
         var importer = new Mock<IPriceImporter>();
+        var matcher = new Mock<IProductMatcher>();
+        var snapshotSource = new Mock<IPriceSnapshotSource>();
 
         importer
             .Setup(x => x.ImportDayAsync(day, It.IsAny<CancellationToken>()))
             .ReturnsAsync(CreateResult(day, status));
 
+        matcher
+            .Setup(x => x.MatchNewProductsAsync(
+                day, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new MatchRunSummary(0, 0, 0, 0));
+
+        snapshotSource
+            .Setup(x => x.LoadAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(PriceSnapshot.Empty);
+
         await using var db = CreateDbContext();
 
-        var service = CreateService(db, importer);
+        var service = CreateService(db, importer, matcher, snapshotSource);
 
         await service.ExecuteAttemptAsync(day, CancellationToken.None);
 
@@ -96,6 +120,44 @@ public sealed class ImportRetryServiceTests : IAsyncLifetime
         Assert.Equal(status, run.Status);
         Assert.Equal((short)1, run.Attempts);
         Assert.Null(run.NextAttemptAt);
+
+        snapshotSource.Verify(
+            x => x.LoadAsync(It.IsAny<CancellationToken>()),
+            Times.Once);
+
+        matcher.Verify(
+            x => x.MatchNewProductsAsync(day, It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
+    [Fact]
+    public async Task Failed_import_does_not_refresh_snapshot_or_run_product_matching()
+    {
+        var day = new DateOnly(2026, 12, 15);
+
+        var importer = new Mock<IPriceImporter>();
+        var matcher = new Mock<IProductMatcher>();
+        var snapshotSource = new Mock<IPriceSnapshotSource>();
+
+        importer
+            .Setup(x => x.ImportDayAsync(day, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(CreateResult(day, ImportStatus.Failed, "Import failed"));
+
+        await using var db = CreateDbContext();
+
+        var service = CreateService(db, importer, matcher, snapshotSource);
+
+        await service.ExecuteAttemptAsync(day, CancellationToken.None);
+
+        snapshotSource.Verify(
+            x => x.LoadAsync(It.IsAny<CancellationToken>()),
+            Times.Never);
+
+        matcher.Verify(
+            x => x.MatchNewProductsAsync(
+                It.IsAny<DateOnly>(),
+                It.IsAny<CancellationToken>()),
+            Times.Never);
     }
 
     [Fact]
@@ -248,10 +310,12 @@ public sealed class ImportRetryServiceTests : IAsyncLifetime
         Assert.Equal(ImportStatus.Failed, run.Status);
         Assert.Equal((short)4, run.Attempts);
         Assert.Null(run.NextAttemptAt);
+
         importer.Verify(
-    x => x.ImportDayAsync(day, It.IsAny<CancellationToken>()),
-    Times.Once);
+            x => x.ImportDayAsync(day, It.IsAny<CancellationToken>()),
+            Times.Once);
     }
+
     [Theory]
     [InlineData(ImportStatus.Success)]
     [InlineData(ImportStatus.Incomplete)]
@@ -360,5 +424,4 @@ public sealed class ImportRetryServiceTests : IAsyncLifetime
                 It.IsAny<CancellationToken>()),
             Times.Never);
     }
-
 }
