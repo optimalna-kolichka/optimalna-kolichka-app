@@ -10,6 +10,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.AspNetCore.Identity;
 using Basket.Infrastructure.Import;
 using Basket.Infrastructure.Optimization;
 using Basket.Infrastructure.Repositories;
@@ -41,6 +42,10 @@ public static class DependencyInjection
         services.AddScoped<IProductRepository, ProductRepository>();
         services.AddScoped<IMatchReviewRepository, MatchReviewRepository>();
         services.AddScoped<IShoppingListRepository, ShoppingListRepository>();
+
+        services.TryAddScoped<ILookupNormalizer, UpperInvariantLookupNormalizer>();
+        services.AddScoped<IShoppingListStore, ShoppingListStore>();
+        services.AddScoped<IShoppingListService, Basket.Domain.Lists.ShoppingListService>();
         services.AddSingleton(_ => new BrandDictionary(
             File.ReadLines(Path.Combine(AppContext.BaseDirectory, "StaticData", "brands.txt"))));
         services.AddScoped<IProductMatcher, ProductMatcher>();
