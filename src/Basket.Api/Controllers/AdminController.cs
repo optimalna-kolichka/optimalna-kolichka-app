@@ -189,7 +189,7 @@ public class AdminController : ControllerBase
         CancellationToken ct)
     {
         var run = await db.ImportRuns
-     .SingleOrDefaultAsync(x => x.Day == day, ct);
+            .SingleOrDefaultAsync(x => x.Day == day, ct);
 
         if (run is null)
         {
@@ -207,14 +207,24 @@ public class AdminController : ControllerBase
 
             await retryService.RetryIncompleteAsync(day, ct);
         }
+        else if (run.Status == ImportStatus.Failed)
+        {
+            run.Attempts = 0;
+            run.Status = ImportStatus.Pending;
+            run.NextAttemptAt = null;
+            run.Error = null;
+
+            await db.SaveChangesAsync(ct);
+
+            await retryService.ExecuteAttemptAsync(day, ct);
+        }
         else
         {
             return Error(
                 StatusCodes.Status409Conflict,
                 "IMPORT_NOT_RETRYABLE",
-                "Only missing or incomplete imports can be processed.");
+                "Only missing, incomplete or failed imports can be processed.");
         }
-
 
         var updated = await db.ImportRuns
             .AsNoTracking()

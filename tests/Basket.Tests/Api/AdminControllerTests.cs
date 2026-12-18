@@ -7,6 +7,8 @@ using Testcontainers.PostgreSql;
 using System.Text.Json;
 using Basket.Domain.Models;
 using Basket.Infrastructure.Data.Entities;
+using Basket.Api.Services;
+using Moq;
 namespace Basket.Tests.Api;
 
 public sealed class AdminControllerTests : IAsyncLifetime
@@ -205,12 +207,13 @@ public sealed class AdminControllerTests : IAsyncLifetime
         int rows = 100,
         int storesNoGeo = 0,
         string? error = null,
+        ImportStatus status = ImportStatus.Pending,
         DateTimeOffset? nextAttemptAt = null)
     {
         _db.ImportRuns.Add(new ImportRunEntity
         {
             Day = day,
-            Status = (ImportStatus)0,
+            Status = status,
             Attempts = attempts,
             Chains = chains,
             Stores = stores,
@@ -334,6 +337,7 @@ public sealed class AdminControllerTests : IAsyncLifetime
             rows: 1500,
             storesNoGeo: 3,
             error: "Test import error",
+            status: ImportStatus.Pending,
             nextAttemptAt: DateTimeOffset.UtcNow);
 
         using var json = await GetImportsJsonAsync();
@@ -346,13 +350,16 @@ public sealed class AdminControllerTests : IAsyncLifetime
         Assert.Equal(1500, item.GetProperty("Rows").GetInt32());
         Assert.Equal(3, item.GetProperty("StoresNoGeo").GetInt32());
         Assert.Equal("Test import error", item.GetProperty("Error").GetString());
+
         Assert.NotEqual(
             JsonValueKind.Null,
             item.GetProperty("NextAttemptAt").ValueKind);
+
         Assert.Equal(
-            ((ImportStatus)0).ToString(),
+            ImportStatus.Pending.ToString(),
             item.GetProperty("Status").GetString());
     }
+
 
     [Fact]
     public async Task Imports_DeserializesRejectedJson()
@@ -386,5 +393,42 @@ public sealed class AdminControllerTests : IAsyncLifetime
 
         Assert.Empty(rejected);
     }
+
+    [Fact]
+    public async Task RetryImport_RetriesFailedImport_AndResetsAttempts()
+    {
+        var day = new DateOnly(2026, 12, 17);
+
+        await SeedImportAsync(
+            day,
+            attempts: 4,
+            error: "Previous import failed",
+            status: ImportStatus.Failed);
+
+        var retryService = new Mock<IImportRetryService>();
+
+        var controller = new AdminController();
+
+        var result = await controller.RetryImport(
+            day,
+            _db,
+            retryService.Object,
+            CancellationToken.None);
+
+        Assert.IsType<OkObjectResult>(result);
+
+        var run = await _db.ImportRuns
+            .SingleAsync(x => x.Day == day);
+
+        Assert.Equal(ImportStatus.Pending, run.Status);
+        Assert.Equal((short)0, run.Attempts);
+        Assert.Null(run.NextAttemptAt);
+        Assert.Null(run.Error);
+
+        retryService.Verify(
+            x => x.ExecuteAttemptAsync(day, It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
 
 }
