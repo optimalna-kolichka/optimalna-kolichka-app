@@ -1,0 +1,37 @@
+{
+  "status": 409,
+  "errorCode": "LIST_CONFLICT",
+  "current": {
+    "id": 1,
+    "name": "Обновен списък",
+    "items": [
+      {
+        "canonicalId": null,
+        "chainProductId": 501,
+        "anyEquivalent": false,
+        "qty": 2
+      },
+      {
+        "canonicalId": 202,
+        "chainProductId": null,
+        "anyEquivalent": true,
+        "qty": 1
+      }
+    ],
+    "members": [
+      {
+        "userId": "demo-owner",
+        "userName": "demo",
+        "isOwner": true,
+        "addedAt": "2026-12-17T10:00:00Z"
+      },
+      {
+        "userId": "demo-member",
+        "userName": "demo2",
+        "isOwner": false,
+        "addedAt": "2026-12-17T10:01:00Z"
+      }
+    ],
+    "version": 101
+  }
+}

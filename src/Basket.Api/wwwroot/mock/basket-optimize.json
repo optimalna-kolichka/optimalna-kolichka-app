@@ -1,0 +1,68 @@
+{
+  "candidates": [
+    {
+      "id": 101,
+      "chain": "Примерна верига А",
+      "address": "Примерен обект 1, София",
+      "lat": 42.699,
+      "lon": 23.326,
+      "distanceKm": 0.6
+    },
+    {
+      "id": 102,
+      "chain": "Примерна верига Б",
+      "address": "Примерен обект 2, София",
+      "lat": 42.695,
+      "lon": 23.319,
+      "distanceKm": 0.7
+    }
+  ],
+  "stores": [
+    {
+      "id": 101,
+      "chain": "Примерна верига А",
+      "address": "Примерен обект 1, София",
+      "lat": 42.699,
+      "lon": 23.326
+    },
+    {
+      "id": 102,
+      "chain": "Примерна верига Б",
+      "address": "Примерен обект 2, София",
+      "lat": 42.695,
+      "lon": 23.319
+    }
+  ],
+  "lines": [
+    {
+      "itemIndex": 1,
+      "productName": "Прясно мляко 1 л",
+      "storeId": 101,
+      "chainProductId": 501,
+      "packPrice": 1.9,
+      "unitPrice": 1.9,
+      "packs": 2,
+      "sum": 3.8,
+      "promoClass": "Real"
+    },
+    {
+      "itemIndex": 2,
+      "productName": "Хляб 500 г",
+      "storeId": 102,
+      "chainProductId": 502,
+      "packPrice": 1.1,
+      "unitPrice": 2.2,
+      "packs": 2,
+      "sum": 2.2,
+      "promoClass": null
+    }
+  ],
+  "basketPrice": 6.0,
+  "tourKm": 2.2,
+  "fuelCost": 0.2,
+  "totalCost": 6.2,
+  "mode": "Car",
+  "bestSingleStore": null,
+  "savings": null,
+  "pricesDate": "2026-12-16"
+}

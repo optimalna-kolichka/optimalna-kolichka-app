@@ -1,0 +1,8 @@
+{
+  "radiusKm": 5,
+  "k": 2,
+  "mode": "Car",
+  "consumptionL100": 7,
+  "fuelPriceEur": 1.3,
+  "maxTourKm": 3
+}
