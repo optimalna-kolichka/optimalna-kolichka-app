@@ -31,13 +31,16 @@ public sealed class PriceRepository(AppDbContext db) : IPriceRepository
                 join g in db.CanonicalProducts.AsNoTracking() on p.CanonicalId equals g.Id into groups
                 from g in groups.DefaultIfEmpty()
                 orderby p.Id
-                select new { p.Id, p.CanonicalId, CanonicalUnit = g == null ? null : g.Unit, p.Qty, p.Unit })
+                select new { p.Id, p.Name, p.CanonicalId, CanonicalUnit = g == null ? null : g.Unit, p.Qty, p.Unit })
             .ToListAsync(ct);
 
         return rows
-            .Select(r => new SnapshotProduct(r.Id, r.CanonicalId, ParseUnit(r.CanonicalUnit), r.Qty, ParseUnit(r.Unit)))
+            .Select(r => new SnapshotProduct(r.Id, r.CanonicalId, ParseUnit(r.CanonicalUnit), r.Qty, ParseUnit(r.Unit), r.Name))
             .ToList();
     }
+
+    public async Task<IReadOnlyDictionary<int, string>> GetCanonicalNamesAsync(CancellationToken ct)
+        => await db.CanonicalProducts.AsNoTracking().ToDictionaryAsync(c => c.Id, c => c.DisplayName, ct);
 
     public async IAsyncEnumerable<SnapshotPrice> StreamCurrentPricesAsync([EnumeratorCancellation] CancellationToken ct)
     {

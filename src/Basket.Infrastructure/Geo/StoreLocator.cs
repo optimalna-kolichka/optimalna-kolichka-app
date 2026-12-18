@@ -14,6 +14,9 @@ public sealed class StoreLocator(IServiceScopeFactory scopeFactory, StoreGeocodi
 
     public int StoreCount => Volatile.Read(ref _grid).Count;
 
+    /// <summary>Обект с координати по идентификатор; null, ако го няма в решетката.</summary>
+    public GridStore? FindStore(int storeId) => Volatile.Read(ref _grid).Find(storeId);
+
     /// <summary>Подменя решетката наведнъж; заявка, която вече работи, довършва със старата.</summary>
     public void Load(IEnumerable<GridStore> stores)
         => Interlocked.Exchange(ref _grid, new StoreGrid(stores));
