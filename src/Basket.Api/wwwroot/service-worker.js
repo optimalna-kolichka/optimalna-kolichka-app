@@ -1,20 +1,29 @@
-// Кешира статичните файлове (т. 4.1.6). Последният списък и резултат се пазят в IndexedDB само за четене.
-// Заявките към /api/* не се кешират: промени без връзка не позволяваме.
-const CACHE = 'static-v1';
+// Обновен кеш за основата на клиента. Не кешираме API, mock или лични данни.
+const CACHE = 'static-v2';
 const FILES = [
   '/', '/index.html', '/css/app.css', '/manifest.webmanifest',
-  '/js/app.js', '/js/api.js', '/js/messages.bg.js',
+  '/js/app.js', '/js/api.js', '/js/messages.bg.js', '/js/mock-api.js', '/js/ui.js',
   '/js/views/basket.js', '/js/views/product.js', '/js/views/lists.js', '/js/views/admin.js',
   '/icons/icon-192.png', '/icons/icon-512.png',
 ];
-
-self.addEventListener('install', (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES))));
-
-self.addEventListener('activate', (e) => e.waitUntil(
-  caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+self.addEventListener('install', event => event.waitUntil(
+  caches.open(CACHE).then(cache => cache.addAll(FILES)).then(() => self.skipWaiting())
 ));
-
-self.addEventListener('fetch', (e) => {
-  if (new URL(e.request.url).pathname.startsWith('/api/')) return;
-  e.respondWith(caches.match(e.request).then((hit) => hit ?? fetch(e.request)));
+self.addEventListener('activate', event => event.waitUntil(
+  caches.keys().then(keys => Promise.all(keys
+    .filter(key => key.startsWith('static-') && key !== CACHE)
+    .map(key => caches.delete(key)))).then(() => self.clients.claim())
+));
+self.addEventListener('fetch', event => {
+  const url = new URL(event.request.url);
+  if (event.request.method !== 'GET' || url.origin !== self.location.origin ||
+      url.pathname.startsWith('/api/') || url.pathname.startsWith('/mock/') ||
+      url.searchParams.get('mock') === '1' || !FILES.includes(url.pathname)) return;
+  event.respondWith(fetch(event.request).then(response => {
+    if (response.ok) {
+      const copy = response.clone();
+      event.waitUntil(caches.open(CACHE).then(cache => cache.put(event.request, copy)));
+    }
+    return response;
+  }).catch(async () => (await caches.match(event.request)) ?? Response.error()));
 });

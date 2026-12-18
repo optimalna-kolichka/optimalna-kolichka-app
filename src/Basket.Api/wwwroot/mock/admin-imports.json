@@ -1,0 +1,14 @@
+[
+  {
+    "day": "2026-12-16",
+    "status": "Success",
+    "attempts": 1,
+    "chains": 2,
+    "stores": 2,
+    "rows": 120,
+    "rejected": {},
+    "storesNoGeo": 1,
+    "error": null,
+    "nextAttemptAt": null
+  }
+]

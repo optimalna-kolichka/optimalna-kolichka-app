@@ -1,0 +1,27 @@
+{
+  "points": [
+    {
+      "day": "2026-12-14",
+      "price": 2.2,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-12-15",
+      "price": 2.2,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-12-16",
+      "price": 2.2,
+      "promoPrice": 1.9
+    }
+  ],
+  "promoStart": "2026-12-16",
+  "p30": 2.2,
+  "delta": 13.64,
+  "h": false,
+  "promoClass": "Real",
+  "inflatedPeriods": [],
+  "anomalies": [],
+  "isTestData": true
+}

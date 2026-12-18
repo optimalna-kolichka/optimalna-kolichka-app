@@ -1,0 +1,40 @@
+[
+  {
+    "productId": 201,
+    "name": "Прясно мляко 1 л",
+    "unit": "л",
+    "offers": [
+      {
+        "chainProductId": 501,
+        "storeId": 101,
+        "chain": "Примерна верига А",
+        "lat": 42.699,
+        "lon": 23.326,
+        "price": 2.2,
+        "promoPrice": 1.9,
+        "unitPrice": 1.9,
+        "promoClass": "Real",
+        "isTestData": true
+      }
+    ]
+  },
+  {
+    "productId": 202,
+    "name": "Хляб 500 г",
+    "unit": "кг",
+    "offers": [
+      {
+        "chainProductId": 502,
+        "storeId": 102,
+        "chain": "Примерна верига Б",
+        "lat": 42.695,
+        "lon": 23.319,
+        "price": 1.1,
+        "promoPrice": null,
+        "unitPrice": 2.2,
+        "promoClass": null,
+        "isTestData": true
+      }
+    ]
+  }
+]

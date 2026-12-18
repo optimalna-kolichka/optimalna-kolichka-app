@@ -1,0 +1,12 @@
+{
+  "status": 422,
+  "errorCode": "PRODUCT_UNAVAILABLE",
+  "products": [
+    {
+      "itemIndex": 1,
+      "productName": "Прясно мляко 1 л",
+      "nearestStore": null,
+      "notSelected": false
+    }
+  ]
+}

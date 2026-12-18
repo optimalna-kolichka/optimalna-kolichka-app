@@ -1,0 +1,16 @@
+{
+  "members": [
+    {
+      "userId": "demo-owner",
+      "userName": "demo",
+      "isOwner": true,
+      "addedAt": "2026-12-17T10:00:00Z"
+    },
+    {
+      "userId": "demo-member",
+      "userName": "demo2",
+      "isOwner": false,
+      "addedAt": "2026-12-17T10:01:00Z"
+    }
+  ]
+}
