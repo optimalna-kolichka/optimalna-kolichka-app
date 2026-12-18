@@ -1130,4 +1130,89 @@ public sealed class PriceImportStageIntegrationTests : IAsyncLifetime
     }
 
 
+    [Fact]
+    public async Task Historical_backfill_preserves_newer_price_interval()
+    {
+        await using var connection = await OpenConnectionAsync();
+        await using var seedTransaction = await connection.BeginTransactionAsync();
+
+        var ids = await SeedBaseDataAsync(connection, seedTransaction);
+
+        await using (var seedPrices = new NpgsqlCommand(
+            """
+        INSERT INTO "PriceIntervals"
+        ("StoreId", "ChainProductId", "FromDay", "ToDay", "Retail", "Promo")
+        VALUES
+            (@store, @product, DATE '2026-12-10', NULL, 10, NULL),
+            (@store, @product, DATE '2026-12-15', NULL, 15, NULL);
+        """,
+            connection,
+            seedTransaction))
+        {
+            seedPrices.Parameters.AddWithValue("store", ids.StoreId);
+            seedPrices.Parameters.AddWithValue("product", ids.ProductId);
+            await seedPrices.ExecuteNonQueryAsync();
+        }
+
+        await seedTransaction.CommitAsync();
+
+        await using var importTransaction = await connection.BeginTransactionAsync();
+
+        var stage = new PriceImportStage();
+
+        await CreateStageWithRowAsync(
+            stage,
+            connection,
+            importTransaction,
+            retail: 13m);
+
+        await stage.MergePricesAsync(
+            new DateOnly(2026, 12, 13),
+            ImportStatus.Success,
+            connection,
+            importTransaction,
+            CancellationToken.None);
+
+        await importTransaction.CommitAsync();
+
+        await using var verifyConnection = await OpenConnectionAsync();
+
+        await using var verifyCommand = new NpgsqlCommand(
+            """
+        SELECT "FromDay", "ToDay", "Retail"
+        FROM "PriceIntervals"
+        WHERE "StoreId" = @store
+          AND "ChainProductId" = @product
+        ORDER BY "FromDay";
+        """,
+            verifyConnection);
+
+        verifyCommand.Parameters.AddWithValue("store", ids.StoreId);
+        verifyCommand.Parameters.AddWithValue("product", ids.ProductId);
+
+        await using var reader = await verifyCommand.ExecuteReaderAsync();
+
+        Assert.True(await reader.ReadAsync());
+        Assert.Equal(new DateOnly(2026, 12, 10),
+            reader.GetFieldValue<DateOnly>(0));
+        Assert.Equal(new DateOnly(2026, 12, 12),
+            reader.GetFieldValue<DateOnly>(1));
+        Assert.Equal(10m, reader.GetDecimal(2));
+
+        Assert.True(await reader.ReadAsync());
+        Assert.Equal(new DateOnly(2026, 12, 13),
+            reader.GetFieldValue<DateOnly>(0));
+        Assert.Equal(new DateOnly(2026, 12, 14),
+            reader.GetFieldValue<DateOnly>(1));
+        Assert.Equal(13m, reader.GetDecimal(2));
+
+        Assert.True(await reader.ReadAsync());
+        Assert.Equal(new DateOnly(2026, 12, 15),
+            reader.GetFieldValue<DateOnly>(0));
+        Assert.True(reader.IsDBNull(1));
+        Assert.Equal(15m, reader.GetDecimal(2));
+
+        Assert.False(await reader.ReadAsync());
+    }
+
 }
