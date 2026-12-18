@@ -26,8 +26,11 @@ public class PriceSnapshotCache(IPriceSnapshotSource source)
 
     /// <summary>P[i][s] за позициите и кандидатите, в реда на stores.Stores (FR-15).</summary>
     public PriceMatrix BuildPriceMatrix(IReadOnlyList<BasketItem> items, CandidateSet stores)
+        => BuildPriceMatrix(Current, items, stores);
+
+    /// <summary>P[i][s] от дадена снимка: една заявка чете снимката веднъж и не смесва две.</summary>
+    public static PriceMatrix BuildPriceMatrix(PriceSnapshot snapshot, IReadOnlyList<BasketItem> items, CandidateSet stores)
     {
-        var snapshot = Current;
         if (snapshot.PricesDate is not { } pricesDate)
             throw new InvalidOperationException("Цените още не са заредени.");
 

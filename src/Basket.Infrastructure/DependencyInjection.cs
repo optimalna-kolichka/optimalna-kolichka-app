@@ -11,6 +11,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Basket.Infrastructure.Import;
+using Basket.Infrastructure.Optimization;
 using Basket.Infrastructure.Repositories;
 using Basket.Infrastructure.Snapshot;
 
@@ -79,6 +80,8 @@ public static class DependencyInjection
         services.AddSingleton<PriceSnapshotCache>();
         services.AddHostedService<PriceSnapshotWorker>();
         services.AddSingleton<IBasketOptimizer, BasketOptimizer>();
+        services.AddSingleton<IBasketDiagnostics, BasketDiagnostics>();
+        services.AddScoped<ISettingsRepository, SettingsRepository>();
         return services;
     }
 }

@@ -19,6 +19,9 @@ public interface IPriceRepository
 
     /// <summary>Отворените интервали (ToDay = NULL) на нетестовите вериги, поточно, с ефективната цена.</summary>
     IAsyncEnumerable<SnapshotPrice> StreamCurrentPricesAsync(CancellationToken ct);
+
+    /// <summary>Наименованията на общите продукти (за резултата и диагностиката).</summary>
+    Task<IReadOnlyDictionary<int, string>> GetCanonicalNamesAsync(CancellationToken ct);
 }
 
 public interface IProductRepository
@@ -99,4 +102,8 @@ public interface IShoppingListRepository
     Task RedirectCanonicalAsync(int fromId, int toId, CancellationToken ct);
 }
 
-public interface ISettingsRepository { }
+public interface ISettingsRepository
+{
+    /// <summary>Цената на горивото, въведена от администратора (FR-14); null преди първото въвеждане.</summary>
+    Task<decimal?> GetFuelPriceAsync(CancellationToken ct);
+}
