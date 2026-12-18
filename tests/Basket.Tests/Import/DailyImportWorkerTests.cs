@@ -236,7 +236,7 @@ public sealed class DailyImportWorkerTests : IAsyncLifetime
         Assert.Empty(_retryService.ExecutedDays);
     }
     [Fact]
-    public async Task ProcessImportsAsync_ShouldSkipPendingRetriesBeforeLatestSuccessfulDay()
+    public async Task ProcessImportsAsync_ShouldExecuteDuePendingRetriesEvenBeforeLatestSuccessfulDay()
     {
         var oldDay = new DateOnly(2026, 12, 13);
         var latestSuccessfulDay = new DateOnly(2026, 12, 14);
@@ -275,9 +275,9 @@ public sealed class DailyImportWorkerTests : IAsyncLifetime
             new TimeOnly(0, 30),
             CancellationToken.None);
 
-        Assert.DoesNotContain(oldDay, _retryService.ExecutedDays);
+        Assert.Contains(oldDay, _retryService.ExecutedDays);
         Assert.Contains(nextDay, _retryService.ExecutedDays);
-        Assert.Single(_retryService.ExecutedDays);
+        Assert.Equal(2, _retryService.ExecutedDays.Count);
     }
 
     private sealed class FakeImportRetryService : IImportRetryService

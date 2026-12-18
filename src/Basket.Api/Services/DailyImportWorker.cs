@@ -92,24 +92,12 @@ public sealed class DailyImportWorker : BackgroundService
                 .Select(x => (x.Day, x.Status))
                 .ToList();
         }
-
         // 2. Retry each day using the correct retry method.
+        var hasUnresolvedRetry = false;
+
         foreach (var retry in dueRetries)
         {
             ct.ThrowIfCancellationRequested();
-
-            var latestSuccessfulDay = await GetLatestSuccessfulDayAsync(ct);
-
-            if (latestSuccessfulDay.HasValue &&
-                retry.Day <= latestSuccessfulDay.Value)
-            {
-                _logger.LogInformation(
-                    "Skipping retry for {Day}: latest successful import is {LatestSuccessfulDay}.",
-                    retry.Day,
-                    latestSuccessfulDay.Value);
-
-                continue;
-            }
 
             _logger.LogInformation(
                 "Retrying {Day}. Previous status: {Status}.",
@@ -122,20 +110,25 @@ public sealed class DailyImportWorker : BackgroundService
                 ct);
 
             var updatedStatus = await GetImportStatusAsync(retry.Day, ct);
-
             if (updatedStatus.HasValue &&
                 updatedStatus.Value != ImportStatus.Success)
             {
+                hasUnresolvedRetry = true;
+
                 _logger.LogWarning(
                     "Import for {Day} is still {Status}. " +
-                    "Catch-up is paused to prevent importing newer days first.",
+                    "Catch-up will be paused after all due retries are processed.",
                     retry.Day,
                     updatedStatus);
-
-                return;
             }
         }
+        if (hasUnresolvedRetry)
+        {
+            _logger.LogWarning(
+                "Catch-up paused because one or more retries remain unresolved.");
 
+            return;
+        }
         // 3. Do not start catch-up before the configured local time.
         if (TimeOnly.FromDateTime(localNow.DateTime) < startTime)
             return;

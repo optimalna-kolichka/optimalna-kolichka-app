@@ -89,33 +89,16 @@ public sealed class PriceImportStage
             importer.WriteNull();
     }
 
-    public async Task ValidateImportDayAsync(
+    public Task ValidateImportDayAsync(
         DateOnly day,
         NpgsqlConnection connection,
         NpgsqlTransaction transaction,
         CancellationToken ct)
     {
-        const string sql = """
-            SELECT EXISTS
-            (
-                SELECT 1
-                FROM "ChainImportDays"
-                WHERE "Day" > @day
-            );
-            """;
-
-        await using var command = new NpgsqlCommand(sql, connection, transaction);
-        command.Parameters.AddWithValue(
-            "day", NpgsqlDbType.Date, day.ToDateTime(TimeOnly.MinValue));
-
-        if ((bool)(await command.ExecuteScalarAsync(ct))!)
-        {
-            throw new InvalidOperationException(
-                $"Cannot import {day}: a newer import day already exists.");
-        }
+        // Historical imports are allowed. MergePricesAsync bounds each
+        // interval by the next known interval for the same store/product.
+        return Task.CompletedTask;
     }
-
-
 
 
 
@@ -504,6 +487,8 @@ public sealed class PriceImportStage
                 $"elapsed={stopwatch.Elapsed}");
         }
 
+        // Split any existing interval that covers the imported day.
+        // This is required for historical backfills as well as current imports.
         const string closeChangedSql = """
     UPDATE "PriceIntervals" price
     SET "ToDay" = @previousDay
@@ -519,16 +504,11 @@ public sealed class PriceImportStage
      AND product."Code" = stage."ProductCode"
     WHERE price."StoreId" = store."Id"
       AND price."ChainProductId" = product."Id"
-      AND price."ToDay" IS NULL
       AND price."FromDay" < @day
-      AND
-      (
-          price."Retail" <> stage."Retail"
-          OR price."Promo" IS DISTINCT FROM stage."Promo"
-      );
+      AND (price."ToDay" IS NULL OR price."ToDay" >= @day);
     """;
 
-        await ExecuteStepAsync("Close changed prices", closeChangedSql);
+        await ExecuteStepAsync("Close existing intervals for imported prices", closeChangedSql);
 
 
         const string closeMissingSql = """
@@ -538,8 +518,8 @@ public sealed class PriceImportStage
     JOIN "Chains" chain
       ON chain."Id" = store."ChainId"
     WHERE price."StoreId" = store."Id"
-      AND price."ToDay" IS NULL
       AND price."FromDay" < @day
+      AND (price."ToDay" IS NULL OR price."ToDay" >= @day)
 
       -- Lanac mora biti prisutan u aktuelnoj arhivi.
       AND EXISTS
@@ -600,8 +580,8 @@ public sealed class PriceImportStage
     JOIN "Chains" chain
       ON chain."Id" = store."ChainId"
     WHERE price."StoreId" = store."Id"
-      AND price."ToDay" IS NULL
       AND price."FromDay" < @day
+      AND (price."ToDay" IS NULL OR price."ToDay" >= @day)
       AND NOT EXISTS
       (
           SELECT 1
@@ -634,8 +614,8 @@ public sealed class PriceImportStage
     JOIN "Chains" chain
       ON chain."Id" = store."ChainId"
     WHERE price."StoreId" = store."Id"
-      AND price."ToDay" IS NULL
       AND price."FromDay" < @day
+      AND (price."ToDay" IS NULL OR price."ToDay" >= @day)
       AND NOT EXISTS
       (
           SELECT 1
@@ -657,6 +637,8 @@ public sealed class PriceImportStage
             "Close expired missing chains",
             closeExpiredChainsSql);
 
+        // The imported interval ends immediately before the next known
+        // interval. This prevents overlap and preserves newer prices.
         const string insertNewSql = """
     INSERT INTO "PriceIntervals"
     ("StoreId", "ChainProductId", "FromDay", "ToDay", "Retail", "Promo")
@@ -664,7 +646,7 @@ public sealed class PriceImportStage
         store."Id",
         product."Id",
         @day,
-        NULL,
+        next_price."FromDay" - 1,
         stage."Retail",
         stage."Promo"
     FROM "PriceImportStage" stage
@@ -677,13 +659,21 @@ public sealed class PriceImportStage
     JOIN "ChainProducts" product
       ON product."ChainId" = chain."Id"
      AND product."Code" = stage."ProductCode"
+    LEFT JOIN LATERAL
+    (
+        SELECT MIN(existing."FromDay") AS "FromDay"
+        FROM "PriceIntervals" existing
+        WHERE existing."StoreId" = store."Id"
+          AND existing."ChainProductId" = product."Id"
+          AND existing."FromDay" > @day
+    ) next_price ON TRUE
     WHERE NOT EXISTS
     (
         SELECT 1
         FROM "PriceIntervals" existing
         WHERE existing."StoreId" = store."Id"
           AND existing."ChainProductId" = product."Id"
-          AND existing."ToDay" IS NULL
+          AND existing."FromDay" = @day
     );
     """;
 
