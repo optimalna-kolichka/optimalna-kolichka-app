@@ -4,7 +4,7 @@ using Basket.Domain.Optimization;
 namespace Basket.Domain.Snapshot;
 
 /// <summary>Продукт на верига за снимката: общ продукт с неговата мерна единица и количество (FR-08).</summary>
-public record SnapshotProduct(int ChainProductId, int? CanonicalId, UnitOfMeasure? CanonicalUnit, decimal? Qty, UnitOfMeasure? Unit);
+public record SnapshotProduct(int ChainProductId, int? CanonicalId, UnitOfMeasure? CanonicalUnit, decimal? Qty, UnitOfMeasure? Unit, string Name = "");
 
 /// <summary>Отпечатък на ChainImportDays: последният ден, брой записи и сума на редовете.</summary>
 public record ImportStamp(DateOnly? LastDay, int ChainDays, long Rows);
@@ -24,14 +24,20 @@ public sealed class PriceSnapshot
     private readonly Dictionary<int, StoreTable> _stores;
     private readonly Dictionary<int, int[]> _storesByProduct;
     private readonly Dictionary<int, int[]> _storesByCanonical;
+    private readonly Dictionary<int, string> _names;
+    private readonly IReadOnlyDictionary<int, string> _canonicalNames;
 
     private PriceSnapshot(
         DateOnly? pricesDate,
         Dictionary<int, ProductInfo> products,
         Dictionary<int, StoreTable> stores,
         Dictionary<int, int[]> storesByProduct,
-        Dictionary<int, int[]> storesByCanonical)
+        Dictionary<int, int[]> storesByCanonical,
+        Dictionary<int, string> names,
+        IReadOnlyDictionary<int, string> canonicalNames)
     {
+        _names = names;
+        _canonicalNames = canonicalNames;
         PricesDate = pricesDate;
         _products = products;
         _stores = stores;
@@ -39,7 +45,7 @@ public sealed class PriceSnapshot
         _storesByCanonical = storesByCanonical;
     }
 
-    public static PriceSnapshot Empty { get; } = new(null, [], [], [], []);
+    public static PriceSnapshot Empty { get; } = new(null, [], [], [], [], [], new Dictionary<int, string>());
 
     /// <summary>Последният внесен ден; null, докато няма внесени цени.</summary>
     public DateOnly? PricesDate { get; }
@@ -51,11 +57,16 @@ public sealed class PriceSnapshot
         DateOnly? pricesDate,
         IEnumerable<SnapshotProduct> products,
         IAsyncEnumerable<SnapshotPrice> prices,
-        CancellationToken ct)
+        CancellationToken ct,
+        IReadOnlyDictionary<int, string>? canonicalNames = null)
     {
         var info = new Dictionary<int, ProductInfo>();
+        var names = new Dictionary<int, string>();
         foreach (var p in products)
+        {
             info[p.ChainProductId] = new ProductInfo(p.CanonicalId, p.CanonicalUnit, p.Qty, p.Unit);
+            names[p.ChainProductId] = p.Name;
+        }
 
         var rows = new Dictionary<int, List<(int ProductId, int Cents, PromoClass? Promo)>>();
         await foreach (var price in prices.WithCancellation(ct))
@@ -94,7 +105,17 @@ public sealed class PriceSnapshot
             info,
             stores,
             byProduct.ToDictionary(e => e.Key, e => e.Value.ToArray()),
-            byCanonical.ToDictionary(e => e.Key, e => e.Value.ToArray()));
+            byCanonical.ToDictionary(e => e.Key, e => e.Value.ToArray()),
+            names,
+            canonicalNames ?? new Dictionary<int, string>());
+    }
+
+    /// <summary>Наименованието на позицията: на продукта на веригата или на общия продукт.</summary>
+    public string ProductName(BasketItem item)
+    {
+        if (item.AnyEquivalent)
+            return item.CanonicalId is { } c && _canonicalNames.TryGetValue(c, out var canonical) ? canonical : "";
+        return item.ChainProductId is { } p && _names.TryGetValue(p, out var name) ? name : "";
     }
 
     /// <summary>

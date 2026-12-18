@@ -23,7 +23,8 @@ public sealed class PriceSnapshotSource(IServiceScopeFactory scopes) : IPriceSna
         await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, ct);
         var day = await prices.GetLastImportedDayAsync(ct);
         var products = await prices.GetSnapshotProductsAsync(ct);
-        var snapshot = await PriceSnapshot.BuildAsync(day, products, prices.StreamCurrentPricesAsync(ct), ct);
+        var canonicalNames = await prices.GetCanonicalNamesAsync(ct);
+        var snapshot = await PriceSnapshot.BuildAsync(day, products, prices.StreamCurrentPricesAsync(ct), ct, canonicalNames);
         await tx.CommitAsync(ct);
         return snapshot;
     }
