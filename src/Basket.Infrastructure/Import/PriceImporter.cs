@@ -189,7 +189,11 @@ public sealed class PriceImporter : IPriceImporter
             }
 
             await _stage.MergePricesAsync(
-                day, connection, transaction, ct);
+    day,
+    importStatus,
+    connection,
+    transaction,
+    ct);
 
             var result = await _stage.RecordDailyImportAsync(
      day,

@@ -422,10 +422,11 @@ public sealed class PriceImportStage
 
 
     public async Task MergePricesAsync(
-        DateOnly day,
-        NpgsqlConnection connection,
-        NpgsqlTransaction transaction,
-        CancellationToken ct)
+    DateOnly day,
+    ImportStatus status,
+    NpgsqlConnection connection,
+    NpgsqlTransaction transaction,
+    CancellationToken ct)
     {
         var previousDay = day.AddDays(-1);
 
@@ -529,39 +530,69 @@ public sealed class PriceImportStage
 
         await ExecuteStepAsync("Close changed prices", closeChangedSql);
 
-        const string closeMissingSql = """
-        UPDATE "PriceIntervals" price
-        SET "ToDay" = @previousDay
-        FROM "Stores" store
-        JOIN "Chains" chain
-        ON chain."Id" = store."ChainId"
-        WHERE price."StoreId" = store."Id"
-        AND price."ToDay" IS NULL
-        AND price."FromDay" < @day
-        AND EXISTS
-        (
-            SELECT 1
-            FROM "PriceImportStage" present_stage
-            WHERE RIGHT(present_stage."ChainName", 9) =
-                    RIGHT(chain."Name", 9)
-        )
-        AND NOT EXISTS
-        (
-            SELECT 1
-            FROM "ChainProducts" product
-            JOIN "PriceImportStage" stage
-                ON RIGHT(stage."ChainName", 9) = RIGHT(chain."Name", 9)
-            AND stage."Ekatte" = store."Ekatte"
-            AND stage."StoreName" = store."KzpObjectName"
-            AND stage."ProductCode" = product."Code"
-            WHERE product."ChainId" = chain."Id"
-                AND product."Id" = price."ChainProductId"
-      );
 
+        const string closeMissingSql = """
+    UPDATE "PriceIntervals" price
+    SET "ToDay" = @previousDay
+    FROM "Stores" store
+    JOIN "Chains" chain
+      ON chain."Id" = store."ChainId"
+    WHERE price."StoreId" = store."Id"
+      AND price."ToDay" IS NULL
+      AND price."FromDay" < @day
+
+      -- Lanac mora biti prisutan u aktuelnoj arhivi.
+      AND EXISTS
+      (
+          SELECT 1
+          FROM "PriceImportStage" present_chain
+          WHERE RIGHT(present_chain."ChainName", 9) =
+                RIGHT(chain."Name", 9)
+      )
+
+      -- Prodavnica mora biti prisutna u aktuelnoj arhivi.
+      -- Ako nedostaje, čuvamo njene stare cene do isteka 7 dana.
+      AND EXISTS
+      (
+          SELECT 1
+          FROM "PriceImportStage" present_store
+          WHERE RIGHT(present_store."ChainName", 9) =
+                RIGHT(chain."Name", 9)
+            AND BTRIM(present_store."Ekatte"::text) =
+                BTRIM(store."Ekatte"::text)
+            AND BTRIM(present_store."StoreName") =
+                BTRIM(store."KzpObjectName")
+      )
+
+      -- Zatvaramo samo proizvod koji nedostaje
+      -- u prodavnici koja jeste prisutna.
+      AND NOT EXISTS
+      (
+          SELECT 1
+          FROM "ChainProducts" product
+          JOIN "PriceImportStage" stage
+            ON RIGHT(stage."ChainName", 9) =
+               RIGHT(chain."Name", 9)
+           AND BTRIM(stage."Ekatte"::text) =
+               BTRIM(store."Ekatte"::text)
+           AND BTRIM(stage."StoreName") =
+               BTRIM(store."KzpObjectName")
+           AND stage."ProductCode" = product."Code"
+          WHERE product."ChainId" = chain."Id"
+            AND product."Id" = price."ChainProductId"
+      );
     """;
 
-        await ExecuteStepAsync("Close missing prices", closeMissingSql);
 
+        if (status == ImportStatus.Success)
+        {
+            await ExecuteStepAsync("Close missing prices", closeMissingSql);
+        }
+        else
+        {
+            Console.WriteLine(
+                "[IMPORT] Skipping close missing prices because archive is incomplete.");
+        }
         const string closeExpiredStoresSql = """
     UPDATE "PriceIntervals" price
     SET "ToDay" = @previousDay

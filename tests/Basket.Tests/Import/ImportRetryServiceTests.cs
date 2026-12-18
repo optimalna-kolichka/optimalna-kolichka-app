@@ -86,7 +86,6 @@ public sealed class ImportRetryServiceTests : IAsyncLifetime
 
     [Theory]
     [InlineData(ImportStatus.Success)]
-    [InlineData(ImportStatus.Incomplete)]
     public async Task Terminal_result_does_not_schedule_retry(
         ImportStatus status)
     {
@@ -128,6 +127,49 @@ public sealed class ImportRetryServiceTests : IAsyncLifetime
         matcher.Verify(
             x => x.MatchNewProductsAsync(day, It.IsAny<CancellationToken>()),
             Times.Once);
+    }
+    [Fact]
+    public async Task Incomplete_result_schedules_retry_after_two_hours()
+    {
+        var day = new DateOnly(2026, 12, 15);
+
+        var importer = new Mock<IPriceImporter>();
+        var matcher = new Mock<IProductMatcher>();
+        var snapshotSource = new Mock<IPriceSnapshotSource>();
+
+        importer
+            .Setup(x => x.ImportDayAsync(day, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(CreateResult(day, ImportStatus.Incomplete));
+
+        matcher
+            .Setup(x => x.MatchNewProductsAsync(
+                day, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new MatchRunSummary(0, 0, 0, 0));
+
+        snapshotSource
+            .Setup(x => x.LoadAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(PriceSnapshot.Empty);
+
+        await using var db = CreateDbContext();
+
+        var service = CreateService(db, importer, matcher, snapshotSource);
+
+        var before = DateTimeOffset.UtcNow;
+
+        await service.ExecuteAttemptAsync(day, CancellationToken.None);
+
+        var after = DateTimeOffset.UtcNow;
+
+        var run = await db.ImportRuns.SingleAsync(x => x.Day == day);
+
+        Assert.Equal(ImportStatus.Incomplete, run.Status);
+        Assert.Equal((short)1, run.Attempts);
+        Assert.NotNull(run.NextAttemptAt);
+
+        Assert.InRange(
+            run.NextAttemptAt!.Value,
+            before.AddHours(2),
+            after.AddHours(2));
     }
 
     [Fact]

@@ -118,13 +118,20 @@ public sealed class ImportRetryService : IImportRetryService
             run.Chains = result.Chains;
             run.Stores = result.Stores;
             run.Rows = result.Rows;
-            run.Rejected = System.Text.Json.JsonSerializer.Serialize(result.Rejected);
+            run.Rejected =
+                System.Text.Json.JsonSerializer.Serialize(result.Rejected);
             run.StoresNoGeo = result.StoresNoGeo;
             run.Error = result.Error;
             run.NextAttemptAt = null;
 
             if (result.Status == ImportStatus.Failed)
+            {
                 ScheduleRetry(run, attempt);
+            }
+            else if (result.Status == ImportStatus.Incomplete)
+            {
+                ScheduleIncompleteRetry(run, attempt);
+            }
 
             await _db.SaveChangesAsync(ct);
 
@@ -134,6 +141,14 @@ public sealed class ImportRetryService : IImportRetryService
             _logger.LogInformation(
                 "Import for {Day} finished with status {Status}.",
                 day, run.Status);
+
+            if (run.Status == ImportStatus.Incomplete &&
+                run.NextAttemptAt.HasValue)
+            {
+                _logger.LogWarning(
+                    "Import for {Day} is incomplete. Next retry scheduled at {NextAttemptAt}.",
+                    day, run.NextAttemptAt.Value);
+            }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -232,6 +247,24 @@ public sealed class ImportRetryService : IImportRetryService
         }
 
         run.Status = ImportStatus.Pending;
+        run.NextAttemptAt =
+            DateTimeOffset.UtcNow + RetryDelays[attempt - 1];
+    }
+
+    private static void ScheduleIncompleteRetry(
+        ImportRunEntity run,
+        short attempt)
+    {
+        if (attempt >= MaxAttempts)
+        {
+            run.Status = ImportStatus.Failed;
+            run.NextAttemptAt = null;
+            return;
+        }
+
+        // Keep Incomplete status so the worker can route
+        // the next attempt through RetryIncompleteAsync.
+        run.Status = ImportStatus.Incomplete;
         run.NextAttemptAt =
             DateTimeOffset.UtcNow + RetryDelays[attempt - 1];
     }

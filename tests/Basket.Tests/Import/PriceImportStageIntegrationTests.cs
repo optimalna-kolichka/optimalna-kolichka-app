@@ -6,6 +6,8 @@ using Npgsql;
 using Testcontainers.PostgreSql;
 using Basket.Domain.Interfaces;
 using Moq;
+using Basket.Domain.Models;
+
 namespace Basket.Tests.Import;
 
 public sealed class PriceImportStageIntegrationTests : IAsyncLifetime
@@ -142,6 +144,7 @@ public sealed class PriceImportStageIntegrationTests : IAsyncLifetime
     }
 
 
+
     [Fact]
     public async Task Missing_previous_chain_does_not_modify_existing_prices()
     {
@@ -177,12 +180,13 @@ public sealed class PriceImportStageIntegrationTests : IAsyncLifetime
         {
             await previousRun.ExecuteNonQueryAsync();
         }
+
         await using (var secondPreviousChain = new NpgsqlCommand(
             """
-    INSERT INTO "Chains" ("Name", "IsTest")
-    VALUES ('Second Chain_987654321', FALSE)
-    RETURNING "Id";
-    """,
+        INSERT INTO "Chains" ("Name", "IsTest")
+        VALUES ('Second Chain_987654321', FALSE)
+        RETURNING "Id";
+        """,
             connection,
             seedTransaction))
         {
@@ -191,43 +195,55 @@ public sealed class PriceImportStageIntegrationTests : IAsyncLifetime
 
             await using var chainImport = new NpgsqlCommand(
                 """
-        INSERT INTO "ChainImportDays" ("ChainId", "Day", "Rows")
-        VALUES (@chain, DATE '2026-12-13', 1);
-        """,
+            INSERT INTO "ChainImportDays" ("ChainId", "Day", "Rows")
+            VALUES (@chain, DATE '2026-12-13', 1);
+            """,
                 connection,
                 seedTransaction);
 
             chainImport.Parameters.AddWithValue("chain", secondChainId);
             await chainImport.ExecuteNonQueryAsync();
         }
+
         await seedTransaction.CommitAsync();
 
-        // 2. Започваме отделна транзакция за непълния импорт.
+        // Pokrećemo transakciju za nepotpuni import.
         await using var importTransaction = await connection.BeginTransactionAsync();
 
         var stage = new PriceImportStage();
 
         await CreateStageWithRowAsync(
-      stage, connection, importTransaction);
+            stage,
+            connection,
+            importTransaction,
+            retail: 10m);
 
+        var day = new DateOnly(2026, 12, 14);
 
         var completeness = await stage.CheckCompletenessAsync(
-            new DateOnly(2026, 12, 14),
+            day,
             connection,
             importTransaction,
             CancellationToken.None);
 
         Assert.False(completeness.IsComplete);
 
-        // 3. Отменяме непълния импорт.
-        await importTransaction.RollbackAsync();
+        // Nepotpuni import se izvršava i potvrđuje.
+        await stage.MergePricesAsync(
+            day,
+            ImportStatus.Incomplete,
+            connection,
+            importTransaction,
+            CancellationToken.None);
 
-        // 4. Проверяваме, че първоначалната цена е останала 10.
+        await importTransaction.CommitAsync();
+
+        // Proveravamo da je prethodna aktivna cena ostala sačuvana.
         await using var verifyConnection = await OpenConnectionAsync();
 
         await using var verifyCommand = new NpgsqlCommand(
             """
-        SELECT "Retail"
+        SELECT "Retail", "ToDay"
         FROM "PriceIntervals"
         WHERE "StoreId" = @store
           AND "ChainProductId" = @product
@@ -238,11 +254,14 @@ public sealed class PriceImportStageIntegrationTests : IAsyncLifetime
         verifyCommand.Parameters.AddWithValue("store", ids.StoreId);
         verifyCommand.Parameters.AddWithValue("product", ids.ProductId);
 
-        var price = Convert.ToDecimal(
-            await verifyCommand.ExecuteScalarAsync());
+        await using var reader = await verifyCommand.ExecuteReaderAsync();
 
-        Assert.Equal(10m, price);
+        Assert.True(await reader.ReadAsync());
+        Assert.Equal(10m, reader.GetDecimal(0));
+        Assert.True(reader.IsDBNull(1));
+        Assert.False(await reader.ReadAsync());
     }
+
 
     [Fact]
     public async Task Price_change_closes_old_interval_and_opens_new_interval()
@@ -273,10 +292,11 @@ public sealed class PriceImportStageIntegrationTests : IAsyncLifetime
             retail: 12m);
 
         await stage.MergePricesAsync(
-            new DateOnly(2026, 12, 14),
-            connection,
-            transaction,
-            CancellationToken.None);
+     new DateOnly(2026, 12, 14),
+     ImportStatus.Success,
+     connection,
+     transaction,
+     CancellationToken.None);
 
         await transaction.CommitAsync();
 
@@ -357,9 +377,9 @@ public sealed class PriceImportStageIntegrationTests : IAsyncLifetime
 
         await CreateStageWithRowAsync(
             stage, connection, transaction);
-
         await stage.MergePricesAsync(
             new DateOnly(2026, 12, 14),
+            ImportStatus.Success,
             connection,
             transaction,
             CancellationToken.None);
@@ -421,7 +441,11 @@ public sealed class PriceImportStageIntegrationTests : IAsyncLifetime
             stage, connection, transaction, retail: 12m);
 
         await stage.MergePricesAsync(
-            day, connection, transaction, CancellationToken.None);
+    new DateOnly(2026, 12, 14),
+    ImportStatus.Success,
+    connection,
+    transaction,
+    CancellationToken.None);
 
         await transaction.CommitAsync();
 
@@ -814,6 +838,7 @@ public sealed class PriceImportStageIntegrationTests : IAsyncLifetime
 
         await stage.MergePricesAsync(
             new DateOnly(2026, 12, 14),
+            ImportStatus.Success,
             connection,
             transaction,
             CancellationToken.None);
@@ -950,10 +975,11 @@ public sealed class PriceImportStageIntegrationTests : IAsyncLifetime
             retail: 12m);
 
         await stage.MergePricesAsync(
-            new DateOnly(2026, 12, 14),
-            connection,
-            transaction,
-            CancellationToken.None);
+    new DateOnly(2026, 12, 14),
+    ImportStatus.Success,
+    connection,
+    transaction,
+    CancellationToken.None);
 
         await transaction.CommitAsync();
 
@@ -981,6 +1007,126 @@ public sealed class PriceImportStageIntegrationTests : IAsyncLifetime
         Assert.Equal(
             new DateOnly(2026, 12, 13),
             reader.GetFieldValue<DateOnly>(1));
+    }
+
+    [Fact]
+    public async Task Missing_store_keeps_prices_within_seven_days()
+    {
+        await using var connection = await OpenConnectionAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+
+        var ids = await SeedBaseDataAsync(connection, transaction);
+
+        int secondStoreId;
+        int secondProductId;
+
+        await using (var command = new NpgsqlCommand(
+            """
+        INSERT INTO "Stores"
+        ("ChainId", "KzpObjectName", "Address", "Ekatte", "GeoStatus")
+        VALUES (@chain, 'Second Store', '', '54321', 0)
+        RETURNING "Id";
+        """,
+            connection,
+            transaction))
+        {
+            command.Parameters.AddWithValue("chain", ids.ChainId);
+            secondStoreId = Convert.ToInt32(await command.ExecuteScalarAsync());
+        }
+
+        await using (var command = new NpgsqlCommand(
+            """
+        INSERT INTO "ChainProducts"
+        ("ChainId", "Code", "Name", "Category")
+        VALUES (@chain, '200', 'Second Product', 1)
+        RETURNING "Id";
+        """,
+            connection,
+            transaction))
+        {
+            command.Parameters.AddWithValue("chain", ids.ChainId);
+            secondProductId = Convert.ToInt32(await command.ExecuteScalarAsync());
+        }
+
+        // Lanac je prisutan prethodnog dana,
+        // ali druga prodavnica poslednji put je bila prisutna 12.12.
+        await using (var presence = new NpgsqlCommand(
+            """
+        INSERT INTO "ChainImportDays" ("ChainId", "Day", "Rows")
+        VALUES (@chain, DATE '2026-12-13', 1);
+
+        INSERT INTO "StoreImportDays" ("StoreId", "Day")
+        VALUES
+            (@storeA, DATE '2026-12-13'),
+            (@storeB, DATE '2026-12-12');
+        """,
+            connection,
+            transaction))
+        {
+            presence.Parameters.AddWithValue("chain", ids.ChainId);
+            presence.Parameters.AddWithValue("storeA", ids.StoreId);
+            presence.Parameters.AddWithValue("storeB", secondStoreId);
+            await presence.ExecuteNonQueryAsync();
+        }
+
+        await using (var command = new NpgsqlCommand(
+            """
+        INSERT INTO "PriceIntervals"
+        ("StoreId", "ChainProductId", "FromDay", "ToDay", "Retail", "Promo")
+        VALUES
+            (@storeA, @productA, DATE '2026-12-13', NULL, 10, NULL),
+            (@storeB, @productB, DATE '2026-12-12', NULL, 20, NULL);
+        """,
+            connection,
+            transaction))
+        {
+            command.Parameters.AddWithValue("storeA", ids.StoreId);
+            command.Parameters.AddWithValue("productA", ids.ProductId);
+            command.Parameters.AddWithValue("storeB", secondStoreId);
+            command.Parameters.AddWithValue("productB", secondProductId);
+            await command.ExecuteNonQueryAsync();
+        }
+
+        var stage = new PriceImportStage();
+
+        // Današnja arhiva sadrži prvu prodavnicu,
+        // ali ne sadrži drugu prodavnicu.
+        await CreateStageWithRowAsync(
+            stage,
+            connection,
+            transaction,
+            retail: 12m);
+
+        await stage.MergePricesAsync(
+            new DateOnly(2026, 12, 14),
+            ImportStatus.Success,
+            connection,
+            transaction,
+            CancellationToken.None);
+
+        await transaction.CommitAsync();
+
+        await using var verifyConnection = await OpenConnectionAsync();
+
+        await using var verifyCommand = new NpgsqlCommand(
+            """
+        SELECT "Retail", "ToDay"
+        FROM "PriceIntervals"
+        WHERE "StoreId" = @store
+          AND "ChainProductId" = @product
+        ORDER BY "FromDay" DESC
+        LIMIT 1;
+        """,
+            verifyConnection);
+
+        verifyCommand.Parameters.AddWithValue("store", secondStoreId);
+        verifyCommand.Parameters.AddWithValue("product", secondProductId);
+
+        await using var reader = await verifyCommand.ExecuteReaderAsync();
+
+        Assert.True(await reader.ReadAsync());
+        Assert.Equal(20m, reader.GetDecimal(0));
+        Assert.True(reader.IsDBNull(1));
     }
 
 
