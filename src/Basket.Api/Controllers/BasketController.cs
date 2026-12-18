@@ -30,6 +30,9 @@ public class BasketController(
     {
         // Позициите: от списъка (собственик или член) или подадени в заявката.
         IReadOnlyList<BasketItem> items;
+        if (request.ListId is not null && request.Items is not null)
+            return ApiProblems.Create(StatusCodes.Status400BadRequest, "INVALID_ITEMS",
+                "Подайте или listId, или items, не и двете.");
         if (request.ListId is { } listId)
         {
             var lists = HttpContext.RequestServices.GetService<IShoppingListService>();
@@ -49,6 +52,8 @@ public class BasketController(
         }
         else
         {
+            if (request.Items?.Any(i => i is null) == true)
+                return ApiProblems.Create(StatusCodes.Status400BadRequest, "INVALID_ITEMS", "Празна позиция в items.");
             items = (request.Items ?? []).Select(i => new BasketItem(
                 i.ChainProductId, i.CanonicalId, i.AnyEquivalent ?? i.CanonicalId is not null, i.Qty)).ToList();
         }
@@ -58,29 +63,39 @@ public class BasketController(
         if (error is not null)
             return ApiProblems.Create(StatusCodes.Status400BadRequest, error.Value.Code, error.Value.Message);
 
-        if (prices.PricesDate is null)
+        // Една заявка работи с една снимка, дори ако междувременно дойде нова.
+        var snapshot = prices.Current;
+        if (snapshot.PricesDate is null)
             return ApiProblems.Create(StatusCodes.Status503ServiceUnavailable, "PRICES_UNAVAILABLE",
                 "Цените още не са заредени.");
 
-        return Run(query!);
+        // FR-11: конкретен продукт и „всеки еквивалент“ на неговия общ продукт не може заедно.
+        var equivalents = query!.Items.Where(i => i.AnyEquivalent).Select(i => i.CanonicalId).ToHashSet();
+        var clash = query.Items.Select((item, index) => (item, index)).FirstOrDefault(x =>
+            !x.item.AnyEquivalent && snapshot.CanonicalOf(x.item.ChainProductId!.Value) is { } c && equivalents.Contains(c));
+        if (clash.item is not null)
+            return ApiProblems.Create(StatusCodes.Status400BadRequest, "INVALID_ITEMS",
+                $"Позиция {clash.index + 1}: продуктът е в списъка и като „всеки еквивалент“.");
+
+        return Run(query, snapshot);
     }
 
     /// <summary>Изчислението за вече проверена заявка.</summary>
-    internal IActionResult Run(BasketQuery query)
+    internal IActionResult Run(BasketQuery query, PriceSnapshot? pinned = null)
     {
-        var snapshot = prices.Current;
+        var snapshot = pinned ?? prices.Current;
         var objective = OptimizationObjectives.For(query);
 
         // FR-06: кандидати са само обектите, които предлагат поне една позиция.
         var allowed = query.Items.SelectMany(snapshot.StoresOffering).ToHashSet();
         var candidates = locator.FindCandidates(query.Origin, query.RadiusKm, allowed);
-        var matrix = prices.BuildPriceMatrix(query.Items, candidates);
+        var matrix = PriceSnapshotCache.BuildPriceMatrix(snapshot, query.Items, candidates);
 
         var outcome = optimizer.Optimize(query, matrix, candidates.Distances, objective);
         return outcome switch
         {
             BasketResult result => Ok(OptimizeResponse.From(result, query, candidates, snapshot)),
-            BasketFailure failure => Unprocessable(diagnostics.Explain(failure, query, candidates, objective)),
+            BasketFailure failure => Unprocessable(diagnostics.Explain(failure, query, candidates, objective, snapshot)),
             _ => throw new InvalidOperationException(),
         };
     }
@@ -142,6 +157,9 @@ public record OptimizeRequest(
 /// <summary>Проверката на параметрите по т. 4.2 от спецификацията и FR-11; грешният параметър се назовава.</summary>
 public static class OptimizeRequestValidator
 {
+    /// <summary>Горната граница, която ползва и администраторската настройка на цената.</summary>
+    public const decimal MaxFuelPriceEur = 1000m;
+
     public static (BasketQuery? Query, (string Code, string Message)? Error) Build(
         OptimizeRequest r, IReadOnlyList<BasketItem> items, decimal fuelPrice)
     {
@@ -167,8 +185,8 @@ public static class OptimizeRequestValidator
             || consumption is < OptimizationLimits.MinConsumptionL100 or > OptimizationLimits.MaxConsumptionL100)
             return Fail("INVALID_CONSUMPTION", "consumptionL100 трябва да е от 3 до 20 л/100 км.");
 
-        if (fuelPrice <= 0)
-            return Fail("INVALID_FUEL_PRICE", "fuelPriceEur трябва да е по-голяма от 0.");
+        if (fuelPrice is <= 0 or > MaxFuelPriceEur)
+            return Fail("INVALID_FUEL_PRICE", "fuelPriceEur трябва да е по-голяма от 0 и до 1000 €/л.");
 
         var maxTour = r.MaxTourKm ?? OptimizationDefaults.MaxTourKm;
         if (double.IsNaN(maxTour) || maxTour is < OptimizationLimits.MinTourKm or > OptimizationLimits.MaxTourKm
@@ -196,7 +214,9 @@ public static class OptimizeRequestValidator
             if ((item.ChainProductId is null) == (item.CanonicalId is null))
                 return $"Позиция {n}: точно едно от chainProductId и canonicalId.";
             if (item.AnyEquivalent != (item.CanonicalId is not null))
-                return $"Позиция {n}: anyEquivalent е само за canonicalId.";
+                return item.AnyEquivalent
+                    ? $"Позиция {n}: anyEquivalent е само за canonicalId."
+                    : $"Позиция {n}: canonicalId означава „всеки еквивалент“ (anyEquivalent = true).";
             if (item.Quantity <= 0 || item.Quantity > 1000)
                 return $"Позиция {n}: qty трябва да е положително число.";
             if (!item.AnyEquivalent && item.Quantity != decimal.Truncate(item.Quantity))

@@ -110,6 +110,10 @@ public sealed class PriceSnapshot
             canonicalNames ?? new Dictionary<int, string>());
     }
 
+    /// <summary>Общият продукт на продукт на верига; null, ако продуктът не е в снимката или не е съпоставен.</summary>
+    public int? CanonicalOf(int chainProductId)
+        => _products.TryGetValue(chainProductId, out var p) ? p.CanonicalId : null;
+
     /// <summary>Наименованието на позицията: на продукта на веригата или на общия продукт.</summary>
     public string ProductName(BasketItem item)
     {

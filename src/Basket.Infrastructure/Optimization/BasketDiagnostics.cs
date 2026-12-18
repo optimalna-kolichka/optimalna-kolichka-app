@@ -18,15 +18,17 @@ public sealed class BasketDiagnostics(PriceSnapshotCache cache, StoreLocator loc
         BasketFailure failure,
         BasketQuery query,
         CandidateSet candidates,
-        IOptimizationObjective objective)
+        IOptimizationObjective objective,
+        PriceSnapshot? snapshot = null)
     {
-        var snapshot = cache.Current;
+        snapshot ??= cache.Current;
 
         return failure.Code switch
         {
             BasketFailureCode.ProductUnavailable => ProductUnavailable(snapshot, query, candidates, objective),
-            BasketFailureCode.StoreLimitExceeded => StoreLimit(cache.BuildPriceMatrix(query.Items, candidates)),
-            BasketFailureCode.TourLimitExceeded => TourLimit(query, candidates),
+            BasketFailureCode.StoreLimitExceeded =>
+                StoreLimit(PriceSnapshotCache.BuildPriceMatrix(snapshot, query.Items, candidates)),
+            BasketFailureCode.TourLimitExceeded => TourLimit(snapshot, query, candidates),
             _ => throw new ArgumentOutOfRangeException(nameof(failure)),
         };
     }
@@ -82,7 +84,7 @@ public sealed class BasketDiagnostics(PriceSnapshotCache cache, StoreLocator loc
         var radius = Math.Max(query.RadiusKm, minRadius?.Value ?? 0);
         var allowed = query.Items.SelectMany(snapshot.StoresOffering).ToHashSet();
         var wider = locator.FindCandidates(query.Origin, radius, allowed, nearestIds);
-        var prices = cache.BuildPriceMatrix(query.Items, wider);
+        var prices = PriceSnapshotCache.BuildPriceMatrix(snapshot, query.Items, wider);
 
         if (objective.Mode == OptimizationMode.Walk
             && CoverSearch.MinTourCovering(prices, wider.Distances, query.K) is { } tour)
@@ -107,14 +109,13 @@ public sealed class BasketDiagnostics(PriceSnapshotCache cache, StoreLocator loc
             minStores is { } m ? new MinValue<int>(m, false) : null, MoreThanThree: minStores is null);
     }
 
-    private BasketDiagnosis TourLimit(BasketQuery query, CandidateSet candidates)
+    private static BasketDiagnosis TourLimit(PriceSnapshot snapshot, BasketQuery query, CandidateSet candidates)
     {
         // Върху всички кандидати S, не върху S': S' вече е отрязано от същия лимит (т. 5.2.2).
-        var prices = cache.BuildPriceMatrix(query.Items, candidates);
-        var tour = CoverSearch.MinTourCovering(prices, candidates.Distances, query.K)
-                   ?? throw new InvalidOperationException("TOUR_LIMIT_EXCEEDED без покриващо подмножество.");
+        var prices = PriceSnapshotCache.BuildPriceMatrix(snapshot, query.Items, candidates);
+        var tour = CoverSearch.MinTourCovering(prices, candidates.Distances, query.K);
         return new BasketDiagnosis(BasketFailureCode.TourLimitExceeded, [], null,
-            Bound(CoverSearch.CeilToHalfKm(tour), OptimizationLimits.MaxTourKm), null, false);
+            tour is { } km ? Bound(CoverSearch.CeilToHalfKm(km), OptimizationLimits.MaxTourKm) : null, null, false);
     }
 
     private static MinValue<double> Bound(double value, double max) => new(value, OutOfRange: value > max);

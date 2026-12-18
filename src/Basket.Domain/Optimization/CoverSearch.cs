@@ -53,8 +53,11 @@ public static class CoverSearch
         return null;
     }
 
-    /// <summary>Закръгляне нагоре до 0,5 км (FR-20); разстоянието първо се закръглява до 1 м.</summary>
-    public static double CeilToHalfKm(double km) => Math.Ceiling(Math.Round(km, 3) * 2) / 2;
+    /// <summary>
+    /// Закръгляне нагоре до 0,5 км (FR-20). Без предварително закръгляне: проверките (d ≤ R, D ≤ D_max)
+    /// са с точната стойност, затова и предложеният минимум трябва да е поне толкова.
+    /// </summary>
+    public static double CeilToHalfKm(double km) => Math.Ceiling(km * 2) / 2;
 
     private static ulong[] Masks(PriceMatrix prices)
     {

@@ -213,6 +213,10 @@ public class OptimizeEndpointTests
             { ok with { Items = [OptimizeWorld.Item(1, 1.5m)] }, "INVALID_ITEMS" },
             { ok with { Items = [OptimizeWorld.Item(1, 0)] }, "INVALID_ITEMS" },
             { ok with { Items = [OptimizeWorld.Item(1), OptimizeWorld.Item(1, 2)] }, "INVALID_ITEMS" },
+            { ok with { Items = [null!] }, "INVALID_ITEMS" },
+            { ok with { ListId = 5 }, "INVALID_ITEMS" },
+            { ok with { FuelPriceEur = 1000.01m }, "INVALID_FUEL_PRICE" },
+            { ok with { FuelPriceEur = decimal.MaxValue }, "INVALID_FUEL_PRICE" },
         };
     }
 
@@ -227,6 +231,50 @@ public class OptimizeEndpointTests
 
         Assert.Equal(400, OptimizeWorld.Status(r));
         Assert.Equal(errorCode, ErrorCode(r));
+    }
+
+    [Fact]
+    public async Task ProductTogetherWithItsOwnEquivalent_Is400()
+    {
+        var w = new OptimizeWorld().Store(1, 1, 0.5).Product(1, "Мляко", 100, 1m, UnitOfMeasure.L).Price(1, 1, 1m);
+        var c = await w.BuildAsync();
+
+        var r = await OptimizeWorld.Post(c, OptimizeWorld.Request(
+            [OptimizeWorld.Item(1), new OptimizeItemDto(null, 100, true, 1m)]));
+
+        Assert.Equal(400, OptimizeWorld.Status(r));
+        Assert.Equal("INVALID_ITEMS", ErrorCode(r));
+    }
+
+    [Fact]
+    public async Task SuggestedMinRadius_ActuallyWorks_EvenJustAboveAHalfKmStep()
+    {
+        // Обектът е на 2,0004 км: при R = 2 км още е извън радиуса, затова предложението е 2,5 км.
+        var w = new OptimizeWorld().Store(1, 1, 0.5).Store(2, 2, 2.0004).Product(1, "А").Price(2, 1, 1m);
+        var c = await w.BuildAsync();
+
+        var first = await OptimizeWorld.Post(c, OptimizeWorld.Request([OptimizeWorld.Item(1)], "Car", radiusKm: 1));
+        var minRadius = OptimizeWorld.Json(first).GetProperty("minRadiusKm").GetDouble();
+        var retry = await OptimizeWorld.Post(c, OptimizeWorld.Request([OptimizeWorld.Item(1)], "Car", radiusKm: minRadius));
+
+        Assert.Equal(2.5, minRadius);
+        Assert.Equal(200, OptimizeWorld.Status(retry));
+    }
+
+    [Fact]
+    public async Task SuggestedMinMaxTour_ActuallyWorks()
+    {
+        var w = new OptimizeWorld().Store(1, 1, 0.75002, 90).Store(2, 2, 0.75002, 270)
+            .Product(1, "А").Product(2, "Б").Price(1, 1, 1m).Price(2, 2, 1m);
+        var c = await w.BuildAsync();
+        var items = new[] { OptimizeWorld.Item(1), OptimizeWorld.Item(2) };
+
+        var first = await OptimizeWorld.Post(c, OptimizeWorld.Request(items, "Walk", maxTourKm: 3));
+        var minTour = OptimizeWorld.Json(first).GetProperty("minMaxTourKm").GetDouble();
+        var retry = await OptimizeWorld.Post(c, OptimizeWorld.Request(items, "Walk", maxTourKm: minTour));
+
+        Assert.Equal(3.5, minTour);
+        Assert.Equal(200, OptimizeWorld.Status(retry));
     }
 
     [Fact]

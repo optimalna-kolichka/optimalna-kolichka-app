@@ -1,4 +1,5 @@
 using Basket.Domain.Models;
+using Basket.Domain.Snapshot;
 
 namespace Basket.Domain.Interfaces;
 
@@ -9,5 +10,6 @@ public interface IBasketDiagnostics
         BasketFailure failure,
         BasketQuery query,
         CandidateSet candidates,
-        IOptimizationObjective objective);   // снимката и StoreLocator чете сам
+        IOptimizationObjective objective,
+        PriceSnapshot? snapshot = null);   // снимката (по подразбиране текущата) и StoreLocator чете сам
 }
