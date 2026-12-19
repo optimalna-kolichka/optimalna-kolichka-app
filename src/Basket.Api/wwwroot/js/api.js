@@ -46,12 +46,12 @@ export async function api(path, options = {}) {
   let response;
   try {
     if (mockMode) {
-      response = await mockFetch(method, url, options.signal);
+      response = await mockFetch(method, url, options.signal, body);
     } else {
       if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
         // GET минава през antiforgery middleware след удостоверяването.
         // Нов токен е нужен и след вход/изход, когато потребителят се сменя.
-        const tokenResponse = await fetch('/api/status', {
+        const tokenResponse = await fetch('/api/auth/me', {
           credentials: 'same-origin', cache: 'no-store', signal: options.signal,
         });
         if (!tokenResponse.ok) throw new ApiError(tokenResponse.status, null, errorMessage(tokenResponse.status));
@@ -70,6 +70,9 @@ export async function api(path, options = {}) {
   if (response.status === 204) return null;
   const data = await response.json().catch(() => null);
   if (!response.ok) {
+    if (response.status === 401 && !url.pathname.startsWith('/api/auth/') && typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('basket:auth-required'));
+    }
     throw new ApiError(response.status, data, errorMessage(response.status, data?.errorCode));
   }
   if (data === null) throw new ApiError(response.status, null, messages.invalidResponse);

@@ -52,3 +52,12 @@ footer { font-size: .85rem; }
   .container { padding: 1.5rem; }
   h1 { font-size: 1.7rem; }
 }
+
+/* FR-26: форма за профила, без хоризонтално превъртане на телефон. */
+.auth { margin-top: .75rem; border-top: 1px solid var(--border); padding-top: .75rem; }
+.auth p { margin: 0; }
+.auth .auth-form { display: grid; gap: .75rem; max-width: 28rem; margin-top: .75rem; }
+.auth .auth-notice { margin-top: .75rem; }
+.auth .auth-title { font-weight: 600; }
+.auth .auth-help { color: var(--muted); font-size: .9rem; }
+.auth [role="alert"] { margin-top: .75rem; }

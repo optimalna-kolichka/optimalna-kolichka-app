@@ -302,6 +302,67 @@ public sealed class AuthControllerTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
     }
 
+    private sealed record SessionResponse(bool IsAuthenticated, string? UserId, string? UserName, bool IsAdmin);
+
+    private async Task<SessionResponse> ReadSessionAsync()
+    {
+        using var response = await _client.GetAsync("/api/auth/me");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.True(response.Headers.CacheControl?.NoStore == true);
+        return (await response.Content.ReadFromJsonAsync<SessionResponse>())!;
+    }
+
+    [Fact]
+    public async Task Me_TracksGuestRegistrationLoginAndLogout()
+    {
+        Assert.Equal(new SessionResponse(false, null, null, false), await ReadSessionAsync());
+
+        using var registered = await PostWithCsrfAsync("/api/auth/register", new
+        {
+            userName = "sessionuser",
+            email = "session@example.test",
+            password = "StrongPassword123!"
+        });
+        Assert.Equal(HttpStatusCode.NoContent, registered.StatusCode);
+        var user = await ReadSessionAsync();
+        Assert.True(user.IsAuthenticated);
+        Assert.False(user.IsAdmin);
+        Assert.Equal("sessionuser", user.UserName);
+        Assert.False(string.IsNullOrEmpty(user.UserId));
+
+        using var loggedOut = await PostWithCsrfAsync("/api/auth/logout");
+        Assert.Equal(HttpStatusCode.NoContent, loggedOut.StatusCode);
+        Assert.Equal(new SessionResponse(false, null, null, false), await ReadSessionAsync());
+
+        using var loggedIn = await PostWithCsrfAsync("/api/auth/login", new
+        {
+            userName = "sessionuser",
+            password = "StrongPassword123!"
+        });
+        Assert.Equal(HttpStatusCode.NoContent, loggedIn.StatusCode);
+        Assert.Equal(user, await ReadSessionAsync());
+    }
+
+    [Fact]
+    public async Task Me_AdminRoleComesFromIdentityCookie()
+    {
+        string userId;
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var users = scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>();
+            var admin = new IdentityUser { UserName = "sessionadmin", Email = "admin@example.test" };
+            Assert.True((await users.CreateAsync(admin, "StrongPassword123!")).Succeeded);
+            Assert.True((await users.AddToRoleAsync(admin, "Admin")).Succeeded);
+            userId = admin.Id;
+        }
+        using var login = await PostWithCsrfAsync("/api/auth/login", new
+        {
+            userName = "sessionadmin", password = "StrongPassword123!"
+        });
+        Assert.Equal(HttpStatusCode.NoContent, login.StatusCode);
+        Assert.Equal(new SessionResponse(true, userId, "sessionadmin", true), await ReadSessionAsync());
+    }
+
     [Fact]
     public async Task Login_MoreThanFiveAttempts_Returns429()
     {

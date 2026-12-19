@@ -19,7 +19,7 @@ test('Всички маршрути от API.md имат JSON fixture', async ()
     ['POST','/api/basket/optimize'], ['GET','/api/lists'], ['POST','/api/lists'],
     ['GET','/api/lists/1'], ['PUT','/api/lists/1'], ['DELETE','/api/lists/1'],
     ['POST','/api/lists/1/members'], ['DELETE','/api/lists/1/members/demo2'],
-    ...['register','login','logout'].map(x => ['POST','/api/auth/'+x]),
+    ['GET','/api/auth/me'], ...['register','login','logout'].map(x => ['POST','/api/auth/'+x]),
     ['GET','/api/admin/imports'], ['GET','/api/admin/match-reviews?status=Pending'],
     ['POST','/api/admin/match-reviews/31'], ['GET','/api/admin/stores?geoStatus=2'],
     ['PUT','/api/admin/settings/fuel-price'], ['POST','/api/admin/imports/2026-12-16/retry'],
@@ -41,12 +41,13 @@ test('Mock използва само локални JSON, връща 204 и за
     return new Response(await readFile(path, 'utf8'));
   };
   assert.equal((await demoApi('/api/settings/defaults')).k, 2);
-  assert.equal(await demoApi('/api/auth/login', { method: 'POST' }), null);
+  assert.equal(await demoApi('/api/auth/login', { method: 'POST', body: { userName: 'demo', password: 'Demo123!' } }), null);
   await assert.rejects(demoApi('/api/lists/1?scenario=conflict', { method: 'PUT' }),
     error => error.status === 409 && error.body.current.version === 101);
   await assert.rejects(demoApi('/api/basket/optimize?scenario=unavailable', { method: 'POST' }),
     error => error.status === 422 && error.errorCode === 'PRODUCT_UNAVAILABLE');
   await assert.rejects(demoApi('/api/nonexistent'), error => error.status === 501);
+  await demoApi('/api/auth/logout', { method: 'POST' });
 });
 
 globalThis.location = { origin: base, search: '' };
@@ -68,7 +69,7 @@ test('Промяната получава нов CSRF токен, изпраща
   globalThis.document.cookie = '';
   globalThis.fetch = async (url, options) => {
     if (++calls === 1) {
-      assert.equal(String(url), '/api/status');
+      assert.equal(String(url), '/api/auth/me');
       globalThis.document.cookie = 'XSRF-TOKEN=abc%2Fdef';
       return json({ pricesDate: null });
     }
