@@ -1,5 +1,7 @@
 
 using System.ComponentModel.DataAnnotations;
+using System.Security.Claims;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
@@ -22,6 +24,22 @@ public sealed class AuthController : ControllerBase
         _userManager = userManager;
         _signInManager = signInManager;
         _roleManager = roleManager;
+    }
+
+    // Сесията се определя от удостоверената cookie самоличност, не от клиента.
+    [AllowAnonymous]
+    [HttpGet("me")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public IActionResult Me()
+    {
+        var authenticated = User.Identity?.IsAuthenticated == true;
+        return Ok(new
+        {
+            isAuthenticated = authenticated,
+            userId = authenticated ? User.FindFirstValue(ClaimTypes.NameIdentifier) : null,
+            userName = authenticated ? User.Identity?.Name : null,
+            isAdmin = authenticated && User.IsInRole("Admin")
+        });
     }
 
     [HttpPost("register")]

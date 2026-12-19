@@ -1,6 +1,7 @@
 import { api, mockMode } from './api.js';
 import { messages as m } from './messages.bg.js';
 import { el, date, errorView } from './ui.js';
+import { mountAuth, viewAccess } from './auth.js';
 
 const views = new Map([
   ['basket', () => import('./views/basket.js')],
@@ -19,7 +20,7 @@ const demo = document.getElementById('mock-banner');
 demo.textContent = m.mockMode;
 demo.hidden = !mockMode;
 
-let allowedAdmin = false;
+let session = null;
 let active;
 let generation = 0;
 
@@ -28,9 +29,9 @@ async function show() {
   active?.abort();
   active = new AbortController();
   const signal = active.signal;
-  const name = location.hash.slice(1) || 'basket';
-  if (!views.has(name) || (name === 'admin' && !allowedAdmin)) {
-    history.replaceState(null, '', '#basket');
+  const name = location.hash.slice(1) || (session?.isAuthenticated ? 'basket' : 'product');
+  if (!views.has(name)) {
+    history.replaceState(null, '', '#product');
     return show();
   }
   for (const link of nav.querySelectorAll('[data-view]')) {
@@ -41,6 +42,18 @@ async function show() {
   // не могат да презаписват новия изглед.
   const current = el('div', null, 'stack');
   root.replaceChildren(el('h2', m.views[name]), current);
+  const access = viewAccess(name, session);
+  if (access !== 'allowed') {
+    current.append(el('p', access === 'unknown' ? m.auth.cannotCheck :
+      access === 'forbidden' ? m.auth.adminOnly : m.auth.required, 'notice'));
+    if (access === 'login') {
+      const login = el('button', m.auth.login);
+      login.type = 'button';
+      login.addEventListener('click', auth.openLogin);
+      current.append(login);
+    }
+    return;
+  }
   current.append(el('p', m.loading));
   try {
     const module = await views.get(name)();
@@ -67,18 +80,21 @@ async function refreshHeader() {
   }
 }
 
-async function start() {
-  // Няма /api/auth/me в договора. За основата проверяваме защитения
-  // Admin endpoint; клиентският изглед не замества сървърната авторизация.
-  try {
-    await api('/api/admin/imports');
-    allowedAdmin = true;
-  } catch { allowedAdmin = false; }
-  nav.querySelector('[data-view="admin"]').hidden = !allowedAdmin;
-  window.addEventListener('hashchange', show);
+const auth = mountAuth(document.getElementById('auth'), current => {
+  session = current;
+  nav.querySelector('[data-view="admin"]').hidden = !current?.isAuthenticated || !current.isAdmin;
   void show();
+});
+window.addEventListener('hashchange', show);
+window.addEventListener('basket:auth-required', auth.invalidate);
+window.addEventListener('pageshow', event => { if (event.persisted) auth.invalidate(); });
+
+async function start() {
+  // Гостът може да търси продукти дори при недостъпна сесия.
+  void show();
+  await auth.refresh();
+  await refreshHeader();
 }
-void refreshHeader();
 void start();
 
 // Съществуващият service worker се запазва; при mock не го регистрираме.
