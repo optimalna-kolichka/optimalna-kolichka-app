@@ -18,6 +18,10 @@
 | `POST /api/auth/register`, `/login`, `/logout` | Всички (login: до 5 опита/мин) | register: `{ userName, email, password }`; login: `{ userName, password }`; logout: – | 204 и cookie на сесията | 400 слаба парола или зает потребител; 401 грешен вход; 429 |
 | `/api/admin/*` | Роля Admin | `GET imports?from&to`; `GET match-reviews?status` (до 200 двойки, най-сходните първи: `[ { id, sim, status, a, b } ]`, като `a` и `b` са `{ chainProductId, name, chain, qty, unit }`); `POST match-reviews/{id}` с `{ confirm }` → `{ status }`; `GET stores?geoStatus`; `PUT settings/fuel-price` | Отчет за вноса, опашка, обекти без координати, настройка | 400 невалидна стойност; 409 обединяването е невъзможно (с причината) |
 
+## Позиции в списъците
+
+При `PUT /api/lists/{id}` позициите съдържат `{ canonicalId, chainProductId, anyEquivalent, qty }`. За конкретен продукт `qty` е брой цели опаковки; за общ продукт е количество в кг, л или бр. При четене на списък и `409 current` позициите допълнително съдържат незадължителни `productName`, `unit`, `groupId`, `chainName`, получени от каталога. Тези полета са само за показване и не се използват при запис. След промяна на членство клиентът прочита отново списъка и неговата версия.
+
 ## Отговор 422 при невъзможна кошница
 
 `errorCode` е `PRODUCT_UNAVAILABLE`, `STORE_LIMIT_EXCEEDED` или `TOUR_LIMIT_EXCEEDED`, с подробностите от `BasketDiagnostics`:

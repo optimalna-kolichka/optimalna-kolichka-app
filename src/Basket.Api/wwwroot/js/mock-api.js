@@ -1,4 +1,5 @@
 // Само при изрично ?mock=1; никога не изпраща заявки към реалния API.
+import { mockLists } from './mock-lists.js';
 const routes = [
   ['GET', /^\/api\/status$/, 'status.json'],
   ['GET', /^\/api\/settings\/defaults$/, 'defaults.json'],
@@ -36,6 +37,8 @@ export function mockRoute(method, url) {
 
 const guest = () => ({ isAuthenticated: false, userId: null, userName: null, isAdmin: false });
 let session = guest();
+const demoUsers = new Map(['demo', 'demo2', 'admin'].map(userName => [userName,
+  { userId: `mock-${userName}`, userName, isAdmin: userName === 'admin' }]));
 const json = (data, status = 200) => new Response(JSON.stringify(data), {
   status, headers: { 'Content-Type': 'application/json' },
 });
@@ -53,17 +56,20 @@ function mockAuth(method, url, body) {
   const name = typeof input?.userName === 'string' ? input.userName.trim() : '';
   const password = input?.password;
   if (url.pathname === '/api/auth/login') {
-    if (!['demo', 'admin'].includes(name) || password !== 'Demo123!') return error(401, 'INVALID_CREDENTIALS');
-    session = { isAuthenticated: true, userId: `mock-${name}`, userName: name, isAdmin: name === 'admin' };
+    const user = demoUsers.get(name.toLowerCase());
+    if (!user || password !== 'Demo123!') return error(401, 'INVALID_CREDENTIALS');
+    session = { ...user, isAuthenticated: true };
     return noContent();
   }
   if (url.pathname === '/api/auth/register') {
     if (!name || !input?.email || typeof password !== 'string' || !password) return error(400, 'INVALID_REGISTRATION');
     if (!/^\S+@\S+\.\S+$/.test(input.email)) return error(400, 'INVALID_EMAIL');
-    if (['demo', 'admin'].includes(name.toLowerCase())) return error(400, 'USER_ALREADY_EXISTS');
+    if (demoUsers.has(name.toLowerCase())) return error(400, 'USER_ALREADY_EXISTS');
     if (password.length < 6 || !/[A-Z]/.test(password) || !/[a-z]/.test(password) ||
         !/[0-9]/.test(password) || !/[^a-zA-Z0-9]/.test(password)) return error(400, 'WEAK_PASSWORD');
-    session = { isAuthenticated: true, userId: 'mock-demo-new', userName: name, isAdmin: false };
+    const user = { userId: `mock-${name.toLowerCase()}`, userName: name, isAdmin: false };
+    demoUsers.set(name.toLowerCase(), user);
+    session = { ...user, isAuthenticated: true };
     return noContent();
   }
   return null;
@@ -80,6 +86,7 @@ export async function mockFetch(method, url, signal, body) {
     url.pathname === '/api/basket/optimize';
   if (protectedRoute && !session.isAuthenticated) return error(401, 'AUTH_REQUIRED');
   if (admin && !session.isAdmin) return error(403, 'FORBIDDEN');
+  if (/^\/api\/lists(?:\/|$)/.test(url.pathname)) return mockLists(method, url, body, { ...session }, demoUsers, signal);
   const match = mockRoute(method, url);
   if (!match) return new Response(JSON.stringify({ errorCode: 'MOCK_UNAVAILABLE' }), { status: 501 });
   const [file, status] = match;

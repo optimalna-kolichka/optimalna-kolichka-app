@@ -251,6 +251,52 @@ public sealed class ShoppingListsApiTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ReadItems_UsesCatalogNamesAndUnits_NotClientLabels()
+    {
+        using var owner = await RegisterAsync("owner");
+        var milkId = await AddCanonicalAsync();
+        int breadId;
+        int breadGroupId;
+        await using (var scope = _factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var chain = new ChainEntity { Name = "Верига_123456789" };
+            var breadGroup = new CanonicalProductEntity { DisplayName = "Хляб", Category = 1, Unit = "кг" };
+            db.Chains.Add(chain);
+            db.CanonicalProducts.Add(breadGroup);
+            await db.SaveChangesAsync();
+            var bread = new ChainProductEntity { ChainId = chain.Id, CanonicalId = breadGroup.Id,
+                Name = "Хляб 500 г", Code = "test-bread", Category = 1, Qty = .5m, Unit = "кг" };
+            db.ChainProducts.Add(bread);
+            await db.SaveChangesAsync();
+            breadId = bread.Id;
+            breadGroupId = breadGroup.Id;
+        }
+        var created = await CreateAsync(owner);
+        using var updated = await SendAsync(owner, HttpMethod.Put, $"/api/lists/{created.Id}", new
+        {
+            name = created.Name,
+            version = created.Version,
+            items = new ShoppingListItemDto[]
+            {
+                new(milkId, null, true, 1.5m) { ProductName = "Подменено", Unit = "оп" },
+                new(null, breadId, false, 2) { ProductName = "Подменено", GroupId = milkId }
+            }
+        });
+        Assert.Equal(HttpStatusCode.OK, updated.StatusCode);
+        var read = await GetAsync(owner, created.Id);
+        var milk = Assert.Single(read.Items.Where(i => i.AnyEquivalent));
+        Assert.Equal("Мляко", milk.ProductName);
+        Assert.Equal("л", milk.Unit);
+        Assert.Equal<int?>(milkId, milk.GroupId);
+        var breadItem = Assert.Single(read.Items.Where(i => !i.AnyEquivalent));
+        Assert.Equal("Хляб 500 г", breadItem.ProductName);
+        Assert.Equal("оп", breadItem.Unit);
+        Assert.Equal<int?>(breadGroupId, breadItem.GroupId);
+        Assert.Equal("Верига_123456789", breadItem.ChainName);
+    }
+
+    [Fact]
     public async Task InvalidItems_Return400_AndLeaveVersionUnchanged()
     {
         using var owner = await RegisterAsync("owner");
