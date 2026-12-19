@@ -61,3 +61,13 @@ footer { font-size: .85rem; }
 .auth .auth-title { font-weight: 600; }
 .auth .auth-help { color: var(--muted); font-size: .9rem; }
 .auth [role="alert"] { margin-top: .75rem; }
+
+/* FR-11–FR-13: списъци и редактиране. */
+.list-summary, .list-item { padding: .8rem; border: 1px solid var(--border); border-radius: .65rem; min-width: 0; }
+.list-summary h3, .list-item p, .list-item h3 { margin: 0; }
+.list-item button, .list-summary button { justify-self: start; }
+.list-summary [aria-current="true"] { background: var(--green); color: white; }
+.danger-button { background: #fff; color: #962f2f; border-color: #b24b4b; }
+.lists-columns li button { margin-left: .5rem; }
+.lists-columns dl { gap: .4rem; }
+@media (min-width: 768px) { .lists-columns { grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); } }

@@ -58,7 +58,7 @@ async function show() {
   try {
     const module = await views.get(name)();
     if (id !== generation) return;
-    await module.render(current, { signal });
+    await module.render(current, { signal, session });
   } catch (error) {
     if (id === generation) errorView(current, error);
   }

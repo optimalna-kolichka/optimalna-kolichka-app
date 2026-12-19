@@ -20,13 +20,13 @@
     ],
     "members": [
       {
-        "userId": "demo-owner",
+        "userId": "mock-demo",
         "userName": "demo",
         "isOwner": true,
         "addedAt": "2026-12-17T10:00:00Z"
       },
       {
-        "userId": "demo-member",
+        "userId": "mock-demo2",
         "userName": "demo2",
         "isOwner": false,
         "addedAt": "2026-12-17T10:01:00Z"

@@ -1,7 +1,14 @@
 namespace Basket.Domain.Models;
 
 /// <summary>Позиция: точно едно от CanonicalId („всеки еквивалент“, AnyEquivalent = true) или ChainProductId (FR-11).</summary>
-public record ShoppingListItemDto(int? CanonicalId, int? ChainProductId, bool AnyEquivalent, decimal Qty);
+public record ShoppingListItemDto(int? CanonicalId, int? ChainProductId, bool AnyEquivalent, decimal Qty)
+{
+    // Незадължителни полета за показване; не участват при запис на позициите.
+    public string? ProductName { get; init; }
+    public string? Unit { get; init; }
+    public int? GroupId { get; init; }
+    public string? ChainName { get; init; }
+}
 
 public record ListMemberDto(string UserId, string UserName, bool IsOwner, DateTimeOffset AddedAt);
 

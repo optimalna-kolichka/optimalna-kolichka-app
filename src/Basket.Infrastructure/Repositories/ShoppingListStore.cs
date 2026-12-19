@@ -44,11 +44,29 @@ public sealed class ShoppingListStore(
             .Select(m => new ListMemberDto(m.UserId,
                 names.GetValueOrDefault(m.UserId, ""), false, m.AddedAt)));
 
-        return new ShoppingListDto(list.Id, list.Name,
-            list.Items.OrderBy(i => i.Id)
-                .Select(i => new ShoppingListItemDto(i.CanonicalId, i.ChainProductId, i.AnyEquivalent, i.Qty))
-                .ToArray(),
-            members, list.Version);
+        // Обогатяваме само отговора. Имената не се дублират в базата и не
+        // се приемат за достоверни от клиента при запис.
+        var canonicalIds = list.Items.Where(i => i.CanonicalId.HasValue)
+            .Select(i => i.CanonicalId!.Value).Distinct().ToArray();
+        var chainIds = list.Items.Where(i => i.ChainProductId.HasValue)
+            .Select(i => i.ChainProductId!.Value).Distinct().ToArray();
+        var groups = await db.CanonicalProducts.AsNoTracking().Where(p => canonicalIds.Contains(p.Id))
+            .ToDictionaryAsync(p => p.Id, ct);
+        var concrete = await (from p in db.ChainProducts.AsNoTracking()
+                              join c in db.Chains.AsNoTracking() on p.ChainId equals c.Id
+                              where chainIds.Contains(p.Id)
+                              select new { p.Id, p.Name, p.CanonicalId, ChainName = c.Name })
+            .ToDictionaryAsync(p => p.Id, ct);
+        var items = list.Items.OrderBy(i => i.Id).Select(i =>
+        {
+            var dto = new ShoppingListItemDto(i.CanonicalId, i.ChainProductId, i.AnyEquivalent, i.Qty);
+            if (i.CanonicalId is int groupId && groups.TryGetValue(groupId, out var group))
+                return dto with { ProductName = group.DisplayName, Unit = group.Unit.Trim(), GroupId = groupId };
+            if (i.ChainProductId is int chainId && concrete.TryGetValue(chainId, out var product))
+                return dto with { ProductName = product.Name, Unit = "оп", GroupId = product.CanonicalId, ChainName = product.ChainName };
+            return dto;
+        }).ToArray();
+        return new ShoppingListDto(list.Id, list.Name, items, members, list.Version);
     }
 
     public async Task<IReadOnlyList<ShoppingListSummary>> ListAsync(string userId, CancellationToken ct)
