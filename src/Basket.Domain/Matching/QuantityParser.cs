@@ -44,6 +44,10 @@ public static partial class QuantityParser
 
     private static ParsedQuantity? InBaseUnit(string amount, string unit, string count)
     {
+        // „075Л“ е 0,75 л с пропусната запетая; „0700МЛ“ си е 700 мл.
+        if (unit is "кг" or "л" && amount.Length > 1 && amount[0] == '0' && amount.All(char.IsAsciiDigit))
+            amount = "0." + amount[1..];
+
         // Имената идват от чужд файл: твърде дълго число не бива да спира вноса.
         if (!decimal.TryParse(amount.Replace(',', '.'), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var q)
             || !int.TryParse(count, NumberStyles.None, CultureInfo.InvariantCulture, out var n)

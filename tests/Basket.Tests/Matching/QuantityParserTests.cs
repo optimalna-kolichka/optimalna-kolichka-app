@@ -74,6 +74,8 @@ public class QuantityParserTests
     [InlineData("КРАВЕ СИРЕНЕ РАЛИЦА 0.400ГР ВАК", 0.4, UnitOfMeasure.Kg)]
     [InlineData("ВИНО ШЕВАЛ МЕРЛО 0,75 МЛ", 0.75, UnitOfMeasure.L)]
     [InlineData("~0,500Г СВ.ФИЛЕ", 0.5, UnitOfMeasure.Kg)]
+    [InlineData("ВИНО EXCENTRIC МАВРУД 075Л", 0.75, UnitOfMeasure.L)]        // пропусната запетая
+    [InlineData("ПОМОРИЙСКА СПЕЦ. РАКИЯ 0700МЛ", 0.7, UnitOfMeasure.L)]
     public void Parse_BelowOneGramOrMillilitre_IsKilogramOrLitre(string name, double quantity, UnitOfMeasure unit)
         => Assert.Equal(new ParsedQuantity((decimal)quantity, unit), QuantityParser.Parse(name));
 
