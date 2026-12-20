@@ -23,6 +23,7 @@ public class GtinTests
     [InlineData("0490000000009")]
     [InlineData("2000000000008")]
     [InlineData("2990000000002")]
+    [InlineData("0000000000000")]   // празен код с вярна контролна сума
     [InlineData("96385074")]        // EAN-8
     [InlineData("40063813339311")]
     [InlineData("400638133393A")]

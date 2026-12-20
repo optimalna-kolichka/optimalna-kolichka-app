@@ -1,4 +1,5 @@
 using Basket.Domain.Interfaces;
+using Basket.Domain.Lists;
 using Basket.Domain.Models;
 using Basket.Infrastructure;
 using Basket.Infrastructure.Data;
@@ -135,6 +136,90 @@ public sealed class MatchNewProductsIntegrationTests : IAsyncLifetime
         // Списък не може да съдържа „всеки еквивалент“ и конкретен продукт от същия общ (FR-11).
         var item = Assert.Single(await InDb(db => db.ShoppingListItems.ToListAsync()));
         Assert.Equal((target, null, 5m), (item.CanonicalId, item.ChainProductId, item.Qty));
+    }
+
+    [Fact]
+    public async Task Renamed_product_gets_its_new_quantity_and_keeps_its_group()
+    {
+        await AddProducts("Шоколад Милка 100 г");
+        await Match();
+        var group = (await Products())[0].CanonicalId;
+        await InDb(db => db.ChainProducts.ExecuteUpdateAsync(set => set.SetProperty(p => p.Name, "Шоколад Милка 90 г")));
+
+        await Match();
+
+        var product = Assert.Single(await Products());
+        Assert.Equal((group, 0.09m), (product.CanonicalId, product.Qty));
+        Assert.Equal(new MatchRunSummary(0, 0, 0, 0), await Match());
+    }
+
+    [Fact]
+    public async Task Failed_save_leaves_no_changes_for_the_next_stage()
+    {
+        await AddProducts("Мляко Верея 1 л");
+        var id = (await Products())[0].Id;
+        var member = new ChainProduct(id, 0, "1", "Мляко Верея 1 л", 1, null, null, 1m, UnitOfMeasure.L, null);
+        await using var scope = _services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => scope.ServiceProvider.GetRequiredService<IProductRepository>()
+            .SaveMatchesAsync([new MatchedGroup(null, "Мляко", 1, UnitOfMeasure.L, [member, member with { Id = id + 1000 }])],
+                CancellationToken.None));
+
+        Assert.Empty(db.ChangeTracker.Entries());
+    }
+
+    [Fact]
+    public async Task List_item_of_a_removed_group_follows_a_product_with_the_same_unit()
+    {
+        await AddProducts("Круши Вилямс", "Ябълки Голден 1 кг");
+        await Match();
+        var apples = (await Products())[1].CanonicalId!.Value;
+        await AddProducts("Ябълки Голден 1 кг");
+        await InDb(async db =>
+        {
+            var rows = await db.ChainProducts.OrderBy(p => p.Id).ToListAsync();
+            rows[0].CanonicalId = apples; // като след решение на администратор
+            rows[2].Category = 2;
+            await db.SaveChangesAsync();
+        });
+        await Match();
+        var target = (await Products())[2].CanonicalId!.Value;
+        await InDb(async db =>
+        {
+            foreach (var row in await db.ChainProducts.Where(p => p.CanonicalId == apples).ToListAsync())
+                row.Category = 2;
+            db.Users.Add(new IdentityUser("owner") { Id = "owner" });
+            db.ShoppingLists.Add(List("ябълки", Any(apples, 2)));
+            await db.SaveChangesAsync();
+        });
+
+        await Match();
+
+        var item = Assert.Single(await InDb(db => db.ShoppingListItems.ToListAsync()));
+        Assert.Equal((target, 2m), (item.CanonicalId, item.Qty));
+    }
+
+    [Fact]
+    public async Task Merged_list_quantity_stays_within_the_list_limit()
+    {
+        await AddProducts("Боза Радомир 1 л", "Айран Верея 1 л");
+        await Match();
+        var products = await Products();
+        var (boza, ayran) = (products[0].CanonicalId!.Value, products[1].CanonicalId!.Value);
+        await InDb(async db =>
+        {
+            db.Users.Add(new IdentityUser("owner") { Id = "owner" });
+            db.ShoppingLists.Add(List("много", Any(boza, 60000), Any(ayran, 50000)));
+            await db.SaveChangesAsync();
+        });
+
+        await using (var scope = _services.CreateAsyncScope())
+            await scope.ServiceProvider.GetRequiredService<IShoppingListRepository>()
+                .RedirectCanonicalAsync(boza, ayran, CancellationToken.None);
+
+        var item = Assert.Single(await InDb(db => db.ShoppingListItems.ToListAsync()));
+        Assert.Equal(ShoppingListService.MaxQuantity, item.Qty);
     }
 
     private static ShoppingListEntity List(string name, params ShoppingListItemEntity[] items)
