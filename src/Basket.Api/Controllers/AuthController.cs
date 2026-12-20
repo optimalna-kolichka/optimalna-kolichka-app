@@ -1,6 +1,6 @@
-
 using System.ComponentModel.DataAnnotations;
 using System.Security.Claims;
+using Basket.Api.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
@@ -33,10 +33,13 @@ public sealed class AuthController : ControllerBase
     public IActionResult Me()
     {
         var authenticated = User.Identity?.IsAuthenticated == true;
+
         return Ok(new
         {
             isAuthenticated = authenticated,
-            userId = authenticated ? User.FindFirstValue(ClaimTypes.NameIdentifier) : null,
+            userId = authenticated
+                ? User.FindFirstValue(ClaimTypes.NameIdentifier)
+                : null,
             userName = authenticated ? User.Identity?.Name : null,
             isAdmin = authenticated && User.IsInRole("Admin")
         });
@@ -51,20 +54,20 @@ public sealed class AuthController : ControllerBase
             string.IsNullOrWhiteSpace(request.Password))
         {
             return Error(400, "INVALID_REGISTRATION",
-                "Username, email and password are required.");
+                "Въведете потребителско име, имейл и парола.");
         }
 
         if (!new EmailAddressAttribute().IsValid(request.Email))
         {
             return Error(400, "INVALID_EMAIL",
-                "The email address is invalid.");
+                "Имейлът е невалиден.");
         }
 
         if (await _userManager.FindByNameAsync(request.UserName) is not null ||
             await _userManager.FindByEmailAsync(request.Email) is not null)
         {
             return Error(400, "USER_ALREADY_EXISTS",
-                "Username or email is already in use.");
+                "Потребителското име или имейлът вече се използва.");
         }
 
         var user = new IdentityUser
@@ -100,7 +103,7 @@ public sealed class AuthController : ControllerBase
                 await _userManager.DeleteAsync(user);
 
                 return Error(500, "ROLE_CREATION_FAILED",
-                    "Could not initialize the User role.");
+                    "Ролята „потребител“ не може да бъде създадена.");
             }
         }
 
@@ -111,7 +114,7 @@ public sealed class AuthController : ControllerBase
             await _userManager.DeleteAsync(user);
 
             return Error(500, "ROLE_ASSIGNMENT_FAILED",
-                "Could not assign the User role.");
+                "Ролята „потребител“ не може да бъде дадена.");
         }
 
         await _signInManager.SignInAsync(user, isPersistent: false);
@@ -128,7 +131,7 @@ public sealed class AuthController : ControllerBase
             string.IsNullOrWhiteSpace(request.Password))
         {
             return Error(401, "INVALID_CREDENTIALS",
-                "Invalid username or password.");
+                "Грешно потребителско име или парола.");
         }
 
         var user = await _userManager.FindByNameAsync(request.UserName);
@@ -136,7 +139,7 @@ public sealed class AuthController : ControllerBase
         if (user is null)
         {
             return Error(401, "INVALID_CREDENTIALS",
-                "Invalid username or password.");
+                "Грешно потребителско име или парола.");
         }
 
         var result = await _signInManager.PasswordSignInAsync(
@@ -148,8 +151,60 @@ public sealed class AuthController : ControllerBase
         if (!result.Succeeded)
         {
             return Error(401, "INVALID_CREDENTIALS",
-                "Invalid username or password.");
+                "Грешно потребителско име или парола.");
         }
+
+        return NoContent();
+    }
+
+    [HttpPost("change-password")]
+    [Authorize]
+    public async Task<IActionResult> ChangePassword(
+        [FromBody] ChangePasswordRequest request)
+    {
+        var user = await _userManager.GetUserAsync(User);
+
+        if (user is null)
+        {
+            return Error(401, "INVALID_CREDENTIALS",
+                "Невалидна сесия. Влезте отново.");
+        }
+
+        if (string.IsNullOrEmpty(request.CurrentPassword) ||
+            string.IsNullOrEmpty(request.NewPassword))
+        {
+            return Error(400, "WEAK_PASSWORD",
+                "Въведете текущата и новата парола.");
+        }
+
+        if (!await _userManager.CheckPasswordAsync(
+                user, request.CurrentPassword))
+        {
+            return Error(400, "WRONG_PASSWORD",
+                "Текущата парола е грешна.");
+        }
+
+        var result = await _userManager.ChangePasswordAsync(
+            user,
+            request.CurrentPassword,
+            request.NewPassword);
+
+        if (!result.Succeeded)
+        {
+            return Error(400, "WEAK_PASSWORD",
+                string.Join("; ", result.Errors.Select(e => e.Description)));
+        }
+
+        var mustChange = (await _userManager.GetClaimsAsync(user))
+            .Where(c => c.Type == InitialAdmin.MustChangePasswordClaim)
+            .ToList();
+
+        if (mustChange.Count > 0)
+        {
+            await _userManager.RemoveClaimsAsync(user, mustChange);
+        }
+
+        await _signInManager.RefreshSignInAsync(user);
 
         return NoContent();
     }
@@ -170,8 +225,8 @@ public sealed class AuthController : ControllerBase
         {
             Status = status,
             Title = status == 401
-                ? "Authentication failed"
-                : "Request failed",
+                ? "Неуспешен вход"
+                : "Заявката е невалидна",
             Detail = detail
         };
 
@@ -189,3 +244,7 @@ public sealed record RegisterRequest(
 public sealed record LoginRequest(
     string UserName,
     string Password);
+
+public sealed record ChangePasswordRequest(
+    string CurrentPassword,
+    string NewPassword);

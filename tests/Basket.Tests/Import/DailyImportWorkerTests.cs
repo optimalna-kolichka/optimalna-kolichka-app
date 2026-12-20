@@ -35,6 +35,7 @@ public sealed class DailyImportWorkerTests : IAsyncLifetime
         services.AddScoped<IImportRetryService>(_ => _retryService);
 
         _serviceProvider = services.BuildServiceProvider();
+        _retryService.Services = _serviceProvider;
 
         _dbScope = _serviceProvider.CreateScope();
         _db = _dbScope.ServiceProvider.GetRequiredService<AppDbContext>();
@@ -280,18 +281,130 @@ public sealed class DailyImportWorkerTests : IAsyncLifetime
         Assert.Equal(2, _retryService.ExecutedDays.Count);
     }
 
+    [Fact]
+    public async Task ProcessImportsAsync_OlderDaysAreImportedOnceAndYesterdayWithRetries()
+    {
+        await CreateWorker().ProcessImportsAsync(new TimeOnly(0, 30), CancellationToken.None);
+
+        var yesterday = new DateOnly(2026, 12, 15);
+        Assert.Equal([yesterday], _retryService.AttemptDays);
+        Assert.Equal(37, _retryService.MissedDays.Count);
+        Assert.DoesNotContain(yesterday, _retryService.MissedDays);
+    }
+
+    [Fact]
+    public async Task ProcessImportsAsync_FailedDayDoesNotBlockLaterDays()
+    {
+        var yesterday = new DateOnly(2026, 12, 15);
+        _db.ImportRuns.Add(new ImportRunEntity
+        {
+            Day = yesterday.AddDays(-3), Status = ImportStatus.Failed, Attempts = 4, Rejected = "{}",
+        });
+        await _db.SaveChangesAsync();
+
+        await CreateWorker().ProcessImportsAsync(new TimeOnly(0, 30), CancellationToken.None);
+
+        Assert.Equal([yesterday.AddDays(-2), yesterday.AddDays(-1), yesterday], _retryService.ExecutedDays);
+    }
+
+    [Fact]
+    public async Task ProcessImportsAsync_IncompleteDayIsFinalAndDoesNotBlockLaterDays()
+    {
+        var yesterday = new DateOnly(2026, 12, 15);
+        _db.ImportRuns.Add(new ImportRunEntity
+        {
+            Day = yesterday.AddDays(-1), Status = ImportStatus.Incomplete, Attempts = 1, Rejected = "{}",
+        });
+        await _db.SaveChangesAsync();
+
+        await CreateWorker().ProcessImportsAsync(new TimeOnly(0, 30), CancellationToken.None);
+
+        Assert.Equal([yesterday], _retryService.ExecutedDays);
+    }
+
+    [Fact]
+    public async Task ProcessImportsAsync_ContinuesAfterMissedDayIsFailed()
+    {
+        var yesterday = new DateOnly(2026, 12, 15);
+        var firstDay = yesterday.AddDays(-37);
+        _retryService.Outcomes[firstDay.AddDays(1)] = ImportStatus.Failed;
+
+        await CreateWorker().ProcessImportsAsync(new TimeOnly(0, 30), CancellationToken.None);
+
+        Assert.Equal(38, _retryService.ExecutedDays.Count);
+    }
+
+    [Fact]
+    public async Task ProcessImportsAsync_StopsWhenMissedDayIsLeftUnmarked()
+    {
+        var yesterday = new DateOnly(2026, 12, 15);
+        var firstDay = yesterday.AddDays(-37);
+        _retryService.Outcomes[firstDay.AddDays(1)] = null;
+
+        await CreateWorker().ProcessImportsAsync(new TimeOnly(0, 30), CancellationToken.None);
+
+        Assert.Equal([firstDay, firstDay.AddDays(1)], _retryService.ExecutedDays);
+    }
+
+    [Fact]
+    public async Task ProcessImportsAsync_WaitsWhileYesterdayIsPending()
+    {
+        var yesterday = new DateOnly(2026, 12, 15);
+        _db.ImportRuns.AddRange(
+            new ImportRunEntity { Day = yesterday.AddDays(-1), Status = ImportStatus.Success, Attempts = 1, Rejected = "{}" },
+            new ImportRunEntity
+            {
+                Day = yesterday, Status = ImportStatus.Pending, Attempts = 1, Rejected = "{}",
+                NextAttemptAt = _timeProvider.GetUtcNow().AddHours(1),
+            });
+        await _db.SaveChangesAsync();
+
+        await CreateWorker().ProcessImportsAsync(new TimeOnly(0, 30), CancellationToken.None);
+
+        Assert.Empty(_retryService.ExecutedDays);
+    }
+
+    /// <summary>Записва статуса на деня като истинската услуга; null значи, че денят остава без запис.</summary>
     private sealed class FakeImportRetryService : IImportRetryService
     {
+        public IServiceProvider Services { get; set; } = null!;
         public List<DateOnly> ExecutedDays { get; } = [];
+        public List<DateOnly> MissedDays { get; } = [];
+        public List<DateOnly> AttemptDays { get; } = [];
+        public Dictionary<DateOnly, ImportStatus?> Outcomes { get; } = [];
 
         public Task ExecuteAttemptAsync(DateOnly day, CancellationToken ct)
         {
-            ExecutedDays.Add(day);
-            return Task.CompletedTask;
+            AttemptDays.Add(day);
+            return RecordAsync(day);
         }
+
+        public Task ImportMissedDayAsync(DateOnly day, CancellationToken ct)
+        {
+            MissedDays.Add(day);
+            return RecordAsync(day);
+        }
+
         public Task RetryIncompleteAsync(DateOnly day, CancellationToken ct)
         {
             return Task.CompletedTask;
+        }
+
+        private async Task RecordAsync(DateOnly day)
+        {
+            ExecutedDays.Add(day);
+            var status = Outcomes.TryGetValue(day, out var outcome) ? outcome : ImportStatus.Success;
+            if (status is null)
+                return;
+
+            using var scope = Services.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var run = await db.ImportRuns.SingleOrDefaultAsync(x => x.Day == day);
+            if (run is null)
+                db.ImportRuns.Add(run = new ImportRunEntity { Day = day, Rejected = "{}" });
+            run.Status = status.Value;
+            run.NextAttemptAt = status == ImportStatus.Pending ? DateTimeOffset.UtcNow.AddHours(2) : null;
+            await db.SaveChangesAsync();
         }
     }
 

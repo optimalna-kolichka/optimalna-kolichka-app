@@ -61,25 +61,17 @@ public sealed class KzpRowValidator
 
         decimal? promoPrice = null;
 
-        if (!string.IsNullOrWhiteSpace(row.PromoPrice))
+        // FR-02 (б): празна, нечислова, нулева, отрицателна или не по-ниска промоция значи „без промоция“.
+        if (TryParsePrice(row.PromoPrice, out var parsedPromo))
         {
-            if (!TryParsePrice(row.PromoPrice, out var parsedPromo))
-            {
-                errors.Add("Invalid promo price");
-            }
-            else
-            {
-                parsedPromo = Math.Round(
-                    parsedPromo,
-                    2,
-                    MidpointRounding.AwayFromZero);
+            parsedPromo = Math.Round(
+                parsedPromo,
+                2,
+                MidpointRounding.AwayFromZero);
 
-                if (parsedPromo < 0)
-                    errors.Add("Invalid promo price");
-                else if (parsedPromo > 0 &&
-                         parsedPromo < retailPrice)
-                    promoPrice = parsedPromo;
-            }
+            if (parsedPromo > 0 &&
+                parsedPromo < retailPrice)
+                promoPrice = parsedPromo;
         }
 
         return new KzpRowValidationResult(

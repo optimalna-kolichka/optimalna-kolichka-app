@@ -1,3 +1,4 @@
+
 using System.Threading.RateLimiting;
 using Basket.Infrastructure;
 using Basket.Infrastructure.Data;
@@ -10,73 +11,143 @@ using Microsoft.Extensions.DependencyInjection;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// Kestrel (т. 6, Фиг. 6): HTTP :8080 и HTTPS :8443 със сертификата от mkcert, ако е зададен.
+// Kestrel: HTTP :8080 и HTTPS :8443 със сертификата от mkcert, ако е зададен.
 builder.WebHost.ConfigureKestrel(k =>
 {
     k.ListenAnyIP(8080);
+
     var certPath = builder.Configuration["Https:CertPath"];
+
     if (!string.IsNullOrEmpty(certPath) && File.Exists(certPath))
-        k.ListenAnyIP(8443, l => l.UseHttps(certPath, builder.Configuration["Https:CertPassword"]));
+    {
+        k.ListenAnyIP(8443, l =>
+            l.UseHttps(certPath, builder.Configuration["Https:CertPassword"]));
+    }
 });
 
-// CSRF токен при всяка промяна (т. 2.2, т. 7). Клиентът го чете от бисквитката XSRF-TOKEN.
+// CSRF защита.
 builder.Services.AddAntiforgery(o => o.HeaderName = "X-CSRF-TOKEN");
-builder.Services.AddControllersWithViews(o => o.Filters.Add(new AutoValidateAntiforgeryTokenAttribute()));
 
-// Грешките като ProblemDetails (RFC 7807) с поле errorCode, без стек-трейс (т. 4.2.2, т. 7).
+builder.Services.AddControllersWithViews(o =>
+    o.Filters.Add(new AutoValidateAntiforgeryTokenAttribute()));
+
+// ProblemDetails.
 builder.Services.AddProblemDetails();
+
 builder.Services.AddInfrastructure(builder.Configuration);
+
 builder.Services.AddScoped<IImportRetryService, ImportRetryService>();
 builder.Services.AddSingleton<TimeProvider>(TimeProvider.System);
 builder.Services.AddHostedService<DailyImportWorker>();
-// ASP.NET Core Identity: cookie сесия, роли User и Admin (FR-26, т. 2.2).
+
+// ASP.NET Core Identity.
 builder.Services
     .AddIdentity<IdentityUser, IdentityRole>()
     .AddEntityFrameworkStores<AppDbContext>();
+
 builder.Services.ConfigureApplicationCookie(o =>
 {
     o.Cookie.HttpOnly = true;
     o.Cookie.SecurePolicy = CookieSecurePolicy.Always;
-    o.Cookie.SameSite = SameSiteMode.Strict; // т. 6
-    // API-то връща 401/403, а не пренасочване към страница за вход.
-    o.Events.OnRedirectToLogin = ctx => { ctx.Response.StatusCode = 401; return Task.CompletedTask; };
-    o.Events.OnRedirectToAccessDenied = ctx => { ctx.Response.StatusCode = 403; return Task.CompletedTask; };
-});
-builder.Services.AddAuthorization(o => o.AddPolicy("Admin", p => p.RequireRole("Admin")));
+    o.Cookie.SameSite = SameSiteMode.Strict;
 
-// Ограничения от Таблица 4, за всеки клиент поотделно: геокодиране до 10 заявки/мин, вход до 5 опита/мин (HTTP 429).
+    o.Events.OnRedirectToLogin = ctx =>
+    {
+        ctx.Response.StatusCode = 401;
+        return Task.CompletedTask;
+    };
+
+    o.Events.OnRedirectToAccessDenied = ctx =>
+    {
+        ctx.Response.StatusCode = 403;
+        return Task.CompletedTask;
+    };
+});
+
+builder.Services.AddAuthorization(o =>
+    o.AddPolicy("Admin", p => p.RequireRole("Admin")));
+
+// Rate limiting.
 builder.Services.AddRateLimiter(o =>
 {
     o.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-    o.AddPolicy("geocode", ctx => RateLimitPartition.GetFixedWindowLimiter(
-        ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-        _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(1) }));
-    o.AddPolicy("login", ctx => RateLimitPartition.GetFixedWindowLimiter(
-        ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-        _ => new FixedWindowRateLimiterOptions { PermitLimit = 5, Window = TimeSpan.FromMinutes(1) }));
+
+    o.AddPolicy("geocode", ctx =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 10,
+                Window = TimeSpan.FromMinutes(1)
+            }));
+
+    o.AddPolicy("login", ctx =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 5,
+                Window = TimeSpan.FromMinutes(1)
+            }));
 });
 
 var app = builder.Build();
 
 if (!app.Environment.IsDevelopment())
+{
     app.UseExceptionHandler();
+}
+
 app.UseStatusCodePages();
 
 app.UseDefaultFiles();
 app.UseStaticFiles();
+
 app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 
-// Издава CSRF токена за клиента (бисквитка, която JavaScript може да чете).
+// Администратор с генерирана парола трябва първо да я смени.
+app.Use(async (ctx, next) =>
+{
+    if (ctx.User.HasClaim(InitialAdmin.MustChangePasswordClaim, "true")
+        && ctx.Request.Path.StartsWithSegments("/api/admin"))
+    {
+        await Results.Problem(
+            statusCode: StatusCodes.Status403Forbidden,
+            title: "Сменете генерираната парола, преди да влезете в администрацията.",
+            extensions: new Dictionary<string, object?>
+            {
+                ["errorCode"] = "PASSWORD_CHANGE_REQUIRED"
+            })
+            .ExecuteAsync(ctx);
+
+        return;
+    }
+
+    await next();
+});
+
+// Издава CSRF токена за клиента.
 app.Use(async (ctx, next) =>
 {
     if (HttpMethods.IsGet(ctx.Request.Method))
     {
-        var tokens = ctx.RequestServices.GetRequiredService<IAntiforgery>().GetAndStoreTokens(ctx);
-        ctx.Response.Cookies.Append("XSRF-TOKEN", tokens.RequestToken!,
-            new CookieOptions { HttpOnly = false, Secure = true, SameSite = SameSiteMode.Strict });
+        var tokens = ctx.RequestServices
+            .GetRequiredService<IAntiforgery>()
+            .GetAndStoreTokens(ctx);
+
+        ctx.Response.Cookies.Append(
+            "XSRF-TOKEN",
+            tokens.RequestToken!,
+            new CookieOptions
+            {
+                HttpOnly = false,
+                Secure = true,
+                SameSite = SameSiteMode.Strict
+            });
     }
+
     await next();
 });
 
@@ -89,6 +160,7 @@ await using (var scope = app.Services.CreateAsyncScope())
     await db.Database.MigrateAsync();
 }
 
+// Създаване на ролите и началния администратор.
 await using (var scope = app.Services.CreateAsyncScope())
 {
     var roleManager =
@@ -109,16 +181,31 @@ await using (var scope = app.Services.CreateAsyncScope())
             }
         }
     }
+
+    var generatedPassword = await InitialAdmin.EnsureAsync(
+        scope.ServiceProvider,
+        app.Configuration["Admin:InitialPassword"]);
+
+    if (generatedPassword is not null)
+    {
+        // Показва се само веднъж: при следващо стартиране администраторът вече съществува.
+        app.Logger.LogWarning(
+            "Създаден е администратор „{UserName}“ с парола {Password}. Сменете я при първия вход (POST /api/auth/change-password).",
+            InitialAdmin.UserName,
+            generatedPassword);
+    }
 }
 
-// The labelled test chain for СЦ-4 and the promotion boundary cases, loaded once (т. 6; FR-21 до FR-25).
+// Seed на тестовата верига.
 if (app.Configuration.GetValue<bool>("TestData:SeedTestChain"))
 {
     await using var scope = app.Services.CreateAsyncScope();
-    await scope.ServiceProvider.GetRequiredService<Basket.Infrastructure.TestData.TestChainSeeder>()
+
+    await scope.ServiceProvider
+        .GetRequiredService<Basket.Infrastructure.TestData.TestChainSeeder>()
         .SeedAsync(CancellationToken.None);
 }
 
 app.Run();
 
-public partial class Program; // за WebApplicationFactory в интеграционните тестове
+public partial class Program;

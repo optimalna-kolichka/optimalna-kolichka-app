@@ -238,12 +238,12 @@ public sealed class ReviewFixture : IAsyncLifetime
 
         await using var scope = _factory.Services.CreateAsyncScope();
         var users = scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>();
-        var admin = new IdentityUser("admin");
+        var admin = new IdentityUser("reviewer"); // „admin“ се създава при стартиране (InitialAdmin)
         Assert.True((await users.CreateAsync(admin, Password)).Succeeded);
         Assert.True((await users.AddToRoleAsync(admin, "Admin")).Succeeded);
         AdminId = admin.Id;
         Assert.Equal(HttpStatusCode.NoContent,
-            (await Post("/api/auth/login", new { userName = "admin", password = Password })).StatusCode);
+            (await Post("/api/auth/login", new { userName = "reviewer", password = Password })).StatusCode);
     }
 
     public async Task DisposeAsync()
