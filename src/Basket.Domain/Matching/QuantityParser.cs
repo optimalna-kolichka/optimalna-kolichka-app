@@ -19,14 +19,21 @@ public static partial class QuantityParser
     [GeneratedRegex(@"(?<![а-я])кг(?![а-я])")]
     private static partial Regex PerKilogram();
 
-    // Възраст в детски стоки („ПАСТА 50МЛ 3-8Г“, „1-3 г.“), не грамове.
-    [GeneratedRegex(@"[0-9]{1,2}\s*-\s*(?:1[0-2]|[0-9])\s*г(?![а-я])")]
+    // Възраст в детски стоки („ПАСТА 50МЛ 3-8Г“, „1-3 г.“, „ДО 6Г“), не грамове.
+    [GeneratedRegex(@"(?:[0-9]{1,2}\s*-|(?<![а-я])до)\s*(?:1[0-2]|[0-9])\s*г(?![а-я])")]
     private static partial Regex AgeRange();
+
+    // Броят в кашона след количеството („0.75л х6бр“): цената е за една бройка.
+    [GeneratedRegex(@"(?<=(?:кг|гр|г|мл|л)\.?\s*)[х*]\s*[0-9]+\s*бр(?![а-я])")]
+    private static partial Regex CaseCount();
+
+    [GeneratedRegex(@"^[0-9]+[.,][0-9]{3}$")]
+    private static partial Regex ThousandsSeparator();
 
     /// <summary>Количеството в кг, л или бр; null, когато не се разпознава.</summary>
     public static ParsedQuantity? Parse(string productName)
     {
-        var name = AgeRange().Replace(ProductName.ToCyrillic(productName), " ");
+        var name = CaseCount().Replace(AgeRange().Replace(ProductName.ToCyrillic(productName), " "), " ");
 
         if (Pack().Matches(name).LastOrDefault() is { } pack
             && InBaseUnit(pack.Groups[2].Value, pack.Groups[3].Value, pack.Groups[1].Value) is { } packed)
@@ -54,8 +61,8 @@ public static partial class QuantityParser
             || q <= 0 || n <= 0 || q > MaxQuantity / n)
             return null;
 
-        // Под 1 г или мл няма храна: „0.400ГР“ и „0,75 МЛ“ са килограми и литри.
-        var perThousand = q >= 1 ? 1000 : 1;
+        // Под 1 г или мл няма храна: „0.400ГР“ и „0,75 МЛ“ са килограми и литри; „2.200мл“ е с точка за хиляди.
+        var perThousand = q < 1 || ThousandsSeparator().IsMatch(amount) ? 1 : 1000;
         ParsedQuantity result = unit switch
         {
             "кг" => new(n * q, UnitOfMeasure.Kg),
