@@ -33,7 +33,7 @@ public class AdminController : ControllerBase
             return Error(
                 StatusCodes.Status400BadRequest,
                 "INVALID_DATE_RANGE",
-                "'from' cannot be later than 'to'.");
+                "Началната дата (from) не може да е след крайната (to).");
         }
 
         var query = db.ImportRuns.AsNoTracking().AsQueryable();
@@ -96,7 +96,7 @@ public class AdminController : ControllerBase
             return Error(
                 StatusCodes.Status400BadRequest,
                 "INVALID_DECISION",
-                "A decision is required.");
+                "Изберете решение: потвърждаване или отхвърляне.");
 
         try
         {
@@ -118,7 +118,7 @@ public class AdminController : ControllerBase
             return Error(
                 StatusCodes.Status404NotFound,
                 "REVIEW_NOT_FOUND",
-                "Review not found.");
+                "Двойката за проверка не е намерена.");
         }
     }
 
@@ -132,7 +132,7 @@ public class AdminController : ControllerBase
             return Error(
                 StatusCodes.Status400BadRequest,
                 "INVALID_GEO_STATUS",
-                "geoStatus must be 0, 1 or 2.");
+                "geoStatus трябва да е 0, 1 или 2.");
 
         return Ok(await stores.ListStoresAsync(geoStatus, ct));
     }
@@ -148,7 +148,7 @@ public class AdminController : ControllerBase
             return Error(
                 StatusCodes.Status400BadRequest,
                 "INVALID_FUEL_PRICE",
-                "Fuel price must be greater than 0 and no more than 1000 EUR.");
+                "Цената на горивото трябва да е над 0 и до 1000 €.");
         }
 
         var setting = await db.AppSettings
@@ -202,7 +202,7 @@ public class AdminController : ControllerBase
                 return Error(
                     StatusCodes.Status409Conflict,
                     "MAX_ATTEMPTS_REACHED",
-                    "Maximum number of import attempts has been reached.");
+                    "Достигнат е максималният брой опити за внос.");
             }
 
             await retryService.RetryIncompleteAsync(day, ct);
@@ -223,7 +223,7 @@ public class AdminController : ControllerBase
             return Error(
                 StatusCodes.Status409Conflict,
                 "IMPORT_NOT_RETRYABLE",
-                "Only missing, incomplete or failed imports can be processed.");
+                "Може да се повтори само липсващ, непълен или неуспешен внос.");
         }
 
         var updated = await db.ImportRuns

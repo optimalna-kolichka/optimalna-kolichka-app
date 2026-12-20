@@ -220,19 +220,17 @@ public sealed class KzpCsvParser
         public override void Write(byte[] buffer, int offset, int count) =>
             throw new NotSupportedException();
     }
+    /// <summary>FR-02 (б): кодът се чете като число и се записва с 5 цифри.</summary>
     private static string NormalizeEkatte(string value)
     {
         var ekatte = value.Trim();
 
-        if (!ekatte.All(char.IsAsciiDigit))
+        if (ekatte.Length == 0 || !ekatte.All(char.IsAsciiDigit))
             return ekatte;
 
-        if (ekatte.Length is 3 or 4)
-            return ekatte.PadLeft(5, '0');
+        var digits = ekatte.TrimStart('0');
 
-        if (ekatte.Length == 6 && ekatte[0] == '0')
-            return ekatte[1..];
-
-        return ekatte;
+        // Повече от 5 значещи цифри не е код по ЕКАТТЕ; валидаторът го отхвърля.
+        return digits.Length > 5 ? ekatte : digits.PadLeft(5, '0');
     }
 }

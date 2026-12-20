@@ -9,12 +9,14 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Basket.Tests.Auth;
 
-public sealed class AuthTestFactory(string connectionString)
+public sealed class AuthTestFactory(string connectionString, string? adminPassword = null)
     : WebApplicationFactory<Program>
 {
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Development");
+        if (adminPassword is not null)
+            builder.UseSetting("Admin:InitialPassword", adminPassword);
 
         builder.ConfigureServices(services =>
         {
