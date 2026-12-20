@@ -116,6 +116,7 @@ public sealed class PriceImportStage
             JOIN "Chains" c ON c."Id" = cid."ChainId"
             WHERE cid."Day" >= @day - 7
               AND cid."Day" < @day
+              AND NOT c."IsTest" -- test chains are not part of the archive (4.1.1)
         ),
         stage_chains AS
         (
@@ -269,12 +270,23 @@ public sealed class PriceImportStage
         CancellationToken ct)
     {
         const string sql = """
-            DELETE FROM "PriceIntervals"
-            WHERE "FromDay" = @day;
+            -- Test chains are not in the archive, so their intervals are kept (4.1.1).
+            DELETE FROM "PriceIntervals" AS p
+            WHERE p."FromDay" = @day
+              AND NOT EXISTS
+              (
+                  SELECT 1 FROM "Stores" s JOIN "Chains" c ON c."Id" = s."ChainId"
+                  WHERE s."Id" = p."StoreId" AND c."IsTest"
+              );
 
             UPDATE "PriceIntervals" AS p
             SET "ToDay" = NULL
             WHERE p."ToDay" = @previousDay
+              AND NOT EXISTS
+              (
+                  SELECT 1 FROM "Stores" s JOIN "Chains" c ON c."Id" = s."ChainId"
+                  WHERE s."Id" = p."StoreId" AND c."IsTest"
+              )
               AND NOT EXISTS
               (
                   SELECT 1
@@ -580,6 +592,7 @@ public sealed class PriceImportStage
     JOIN "Chains" chain
       ON chain."Id" = store."ChainId"
     WHERE price."StoreId" = store."Id"
+      AND NOT chain."IsTest" -- the 7-day rule does not apply to test chains (4.1.1)
       AND price."FromDay" < @day
       AND (price."ToDay" IS NULL OR price."ToDay" >= @day)
       AND NOT EXISTS
@@ -614,6 +627,7 @@ public sealed class PriceImportStage
     JOIN "Chains" chain
       ON chain."Id" = store."ChainId"
     WHERE price."StoreId" = store."Id"
+      AND NOT chain."IsTest" -- the 7-day rule does not apply to test chains (4.1.1)
       AND price."FromDay" < @day
       AND (price."ToDay" IS NULL OR price."ToDay" >= @day)
       AND NOT EXISTS
@@ -691,7 +705,9 @@ public sealed class PriceImportStage
     string? error = null)
     {
         const string presenceSql = """
-        DELETE FROM "ChainImportDays" WHERE "Day" = @day;
+        DELETE FROM "ChainImportDays" cid
+        USING "Chains" c
+        WHERE cid."Day" = @day AND c."Id" = cid."ChainId" AND NOT c."IsTest";
         DELETE FROM "StoreImportDays" WHERE "Day" = @day;
 
         INSERT INTO "ChainImportDays" ("ChainId", "Day", "Rows")
@@ -723,8 +739,9 @@ public sealed class PriceImportStage
 
         const string countSql = """
         SELECT
-            (SELECT COUNT(DISTINCT "ChainId")::integer
-             FROM "ChainImportDays" WHERE "Day" = @day),
+            (SELECT COUNT(DISTINCT cid."ChainId")::integer
+             FROM "ChainImportDays" cid JOIN "Chains" c ON c."Id" = cid."ChainId"
+             WHERE cid."Day" = @day AND NOT c."IsTest"),
             (SELECT COUNT(DISTINCT "StoreId")::integer
              FROM "StoreImportDays" WHERE "Day" = @day),
             (SELECT COUNT(DISTINCT st."Id")::integer

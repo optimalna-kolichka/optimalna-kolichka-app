@@ -14,7 +14,13 @@ public class StatusController(AppDbContext db) : ControllerBase
     [HttpGet]
     public async Task<IActionResult> Get(CancellationToken ct)
     {
-        var pricesDate = await db.ChainImportDays
+        // Test chains are not real prices and do not count for freshness (5.1).
+        var realDays = from d in db.ChainImportDays
+                       join c in db.Chains on d.ChainId equals c.Id
+                       where !c.IsTest
+                       select d;
+
+        var pricesDate = await realDays
             .MaxAsync(x => (DateOnly?)x.Day, ct);
 
         var lastImportStatus = await db.ImportRuns
@@ -26,7 +32,7 @@ public class StatusController(AppDbContext db) : ControllerBase
 
         if (pricesDate.HasValue)
         {
-            staleChains = await db.ChainImportDays
+            staleChains = await realDays
                 .GroupBy(x => x.ChainId)
                 .Select(g => g.Max(x => x.Day))
                 .CountAsync(day => day < pricesDate.Value, ct);
