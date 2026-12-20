@@ -66,7 +66,15 @@ public interface IMatchReviewRepository
 
 public interface IImportRunRepository { }
 
-public interface IPromoRepository { }
+/// <summary>Price history and promotion assessments (FR-21 to FR-25; architecture 4.1.4).</summary>
+public interface IPromoRepository
+{
+    /// <summary>
+    /// The intervals of the product in the store and the import days of its chain from the first interval on.
+    /// Null when the product or the store does not exist, or the store is not of the product's chain.
+    /// </summary>
+    Task<PriceHistorySource?> GetHistorySourceAsync(int chainProductId, int storeId, CancellationToken ct);
+}
 
 /// <summary>Обектите и кешът на адресите (т. 4.1.2, т. 5.1: Stores, GeocodeCache).</summary>
 public interface IStoreRepository
