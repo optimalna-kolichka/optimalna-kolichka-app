@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { buildOptimizeRequest, originFrom, routePoints, diagnosisRows } from '../../src/Basket.Api/wwwroot/js/basket-form.js';
+import { buildOptimizeRequest, buildBasketProductSearch, originFrom, routePoints, diagnosisRows } from '../../src/Basket.Api/wwwroot/js/basket-form.js';
 import { messages as m } from '../../src/Basket.Api/wwwroot/js/messages.bg.js';
 import { catalogChoices } from '../../src/Basket.Api/wwwroot/js/list-editor.js';
 
@@ -80,4 +80,36 @@ test('Mock: auth, двата режима и трите диагностични
     await assert.rejects(post(build().body,'?scenario='+scenario),e=>e.status===422&&e.errorCode===code);
   assert.equal((await api('/api/geocode?q=София')).lat,42.6977);
   await api('/api/auth/logout',{method:'POST'});
+});
+
+test('Търсене в кошницата: без точка или с валиден район', () => {
+  const request = overrides => buildBasketProductSearch({
+    q: 'мляко', lat: '42.6977', lon: '23.3219', radiusKm: '5', ...overrides,
+  });
+  const url = new URL(request().path, location.origin);
+  assert.deepEqual(Object.fromEntries(url.searchParams), {
+    q: 'мляко', lat: '42.6977', lon: '23.3219', radiusKm: '5',
+  });
+  const global = new URL(request({ lat: '', lon: '' }).path, location.origin);
+  assert.deepEqual(Object.fromEntries(global.searchParams), { q: 'мляко' });
+  assert.equal(request({ lon: '' }).error, 'INVALID_ORIGIN');
+  for (const radiusKm of ['', '0.49', '20.01'])
+    assert.equal(request({ radiusKm }).error, 'INVALID_RADIUS');
+});
+
+test('Mock: радиусът променя офертите при търсене в кошницата', async () => {
+  const search = radiusKm => buildBasketProductSearch({
+    q: 'мляко', lat: '42.6977', lon: '23.3219', radiusKm,
+  }).path;
+  const near = await api(search('0.5'));
+  const wide = await api(search('5'));
+  assert.equal(near[0].offers.length, 1);
+  assert.equal(wide[0].offers.length, 2);
+});
+
+test('Mock използва 1,3 × Хаверсин при търсене в района', async () => {
+  const path = buildBasketProductSearch({
+    q: 'мляко', lat: '42.699', lon: '23.3209', radiusKm: '0.5',
+  }).path;
+  assert.deepEqual(await api(path), []);
 });

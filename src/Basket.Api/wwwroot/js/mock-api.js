@@ -119,7 +119,8 @@ export async function mockFetch(method, url, signal, body) {
       const lat = Number(latText), lon = Number(lonText);
       const a = Math.sin(radians(offer.lat - lat) / 2) ** 2 +
         Math.cos(radians(lat)) * Math.cos(radians(offer.lat)) * Math.sin(radians(offer.lon - lon) / 2) ** 2;
-      return 6371 * 2 * Math.asin(Math.sqrt(Math.min(1, a)));
+      // Същото разстояние като в сървъра (FR-06).
+      return 1.3 * 6371 * 2 * Math.asin(Math.sqrt(Math.min(1, a)));
     };
     const products = (await response.json()).filter(p => (!category || category === '1') &&
       p.name.toLocaleLowerCase('bg-BG').includes(q)).map(p => ({

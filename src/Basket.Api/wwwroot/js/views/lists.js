@@ -1,7 +1,7 @@
 import { api, mockMode } from '../api.js';
 import { messages as m } from '../messages.bg.js';
 import { el, panel, facts, list, date, money } from '../ui.js';
-import { MAX_ITEMS, MAX_QTY, draftFromList, permissions, catalogChoices, itemConflict, itemLabel,
+import { MAX_ITEMS, MAX_QTY, draftFromList, permissions, catalogChoices, shoppingCatalog, itemConflict, itemLabel,
   quantityUnit, wholeQuantity, validateDraft, conflictCurrent, itemKey } from '../list-editor.js';
 
 const t = m.lists;
@@ -206,7 +206,7 @@ export async function render(root, { signal, session } = {}) {
       event.preventDefault();
       if (!query.trim()) return feedback(messageFor('EMPTY_SEARCH'), true);
       void run(async () => {
-        results = await api(`/api/products?q=${encodeURIComponent(query.trim())}`, { signal });
+        results = shoppingCatalog(await api(`/api/products?q=${encodeURIComponent(query.trim())}`, { signal }), mockMode);
         renderDetail(); if (!results.length) feedback(m.empty);
       });
     });

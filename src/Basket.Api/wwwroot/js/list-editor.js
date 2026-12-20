@@ -15,6 +15,13 @@ export function permissions(list, userId) {
   const membership = list.members.find(m => m.userId === userId);
   return { edit: !!membership, manage: membership?.isOwner === true, leave: !!membership && !membership.isOwner };
 }
+// Тестовата верига е за история на цените, не за оптимизация.
+export function shoppingCatalog(products, mockMode = false) {
+  return products.map(product => ({
+    ...product,
+    offers: (product.offers ?? []).filter(offer => mockMode || !offer.isTestData),
+  })).filter(product => product.offers.length > 0);
+}
 export function catalogChoices(product) {
   if (!positiveId(product.productId)) return [];
   const choices = [];

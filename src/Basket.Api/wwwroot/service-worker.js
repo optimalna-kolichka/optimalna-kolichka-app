@@ -1,5 +1,5 @@
 // Обновен кеш за основата на клиента. Не кешираме API, mock или лични данни.
-const CACHE = 'static-v7';
+const CACHE = 'static-v8';
 const FILES = [
   '/', '/index.html', '/css/app.css', '/manifest.webmanifest',
   '/js/app.js', '/js/basket-form.js', '/js/basket-map.js', '/js/auth.js', '/js/list-editor.js', '/js/mock-lists.js', '/js/api.js', '/js/messages.bg.js', '/js/mock-api.js', '/js/ui.js',

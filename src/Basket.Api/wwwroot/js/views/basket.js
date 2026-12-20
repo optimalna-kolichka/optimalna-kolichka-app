@@ -1,8 +1,8 @@
 import { api, ApiError, mockMode } from '../api.js';
 import { messages as m } from '../messages.bg.js';
 import { el, panel, facts, list, money, number, date, errorView } from '../ui.js';
-import { catalogChoices, itemConflict, itemLabel, quantityUnit, wholeQuantity } from '../list-editor.js';
-import { buildOptimizeRequest, originFrom, diagnosisRows } from '../basket-form.js';
+import { catalogChoices, shoppingCatalog, itemConflict, itemLabel, quantityUnit, wholeQuantity } from '../list-editor.js';
+import { buildOptimizeRequest, buildBasketProductSearch, originFrom, diagnosisRows } from '../basket-form.js';
 import { mountMap } from '../basket-map.js';
 
 const t = m.basket;
@@ -128,6 +128,7 @@ export async function render(root, { signal } = {}) {
   const map = mountMap(mapNode, mapStatus, { signal, onOrigin: (a, b) => {
     if (busy) return;
     lat.node.value = a.toFixed(6); lon.node.value = b.toFixed(6);
+    choices.replaceChildren();
     locationStatus.textContent = ''; invalidate(false);
   } });
   map.update({ origin: currentOrigin() });
@@ -169,17 +170,22 @@ export async function render(root, { signal } = {}) {
   async function searchProducts() {
     const q = query.node.value.trim();
     if (!q) { notice(choices, 'EMPTY_SEARCH'); return; }
+    if (lat.node.validity.badInput || lon.node.validity.badInput) {
+      notice(choices, 'INVALID_ORIGIN'); return;
+    }
+    const request = buildBasketProductSearch({
+      q, lat: lat.node.value, lon: lon.node.value, radiusKm: radius.node.value,
+    });
+    if (request.error) { notice(choices, request.error); return; }
     await run(async () => {
       choices.replaceChildren(el('p', m.loading));
-      const products = await api('/api/products?q=' + encodeURIComponent(q), { signal });
+      const products = shoppingCatalog(await api(request.path, { signal }), mockMode);
       if (signal?.aborted) return;
       choices.replaceChildren();
       for (const product of products) {
         const card = el('div', null, 'list-item stack');
         card.append(el('strong', product.name));
-        // Тестовите вериги служат за история и не участват в реална оптимизация.
-        const offers = mockMode ? product.offers : (product.offers ?? []).filter(o => !o.isTestData);
-        for (const item of offers?.length ? catalogChoices({ ...product, offers }) : []) {
+        for (const item of catalogChoices(product)) {
           const label = item.anyEquivalent ? m.lists.addEquivalent :
             m.lists.addConcrete + ' · ' + item.chainName + ' · ' + money(item.offerPrice);
           const add = button(label);
@@ -208,6 +214,7 @@ export async function render(root, { signal } = {}) {
       if (!point) throw new ApiError(400, null, m.errors.INVALID_ORIGIN);
       lat.node.value = point.lat; lon.node.value = point.lon;
       locationStatus.textContent = t.resolved(p.displayName);
+      choices.replaceChildren();
       invalidate(true);
     }, output);
     if (locationStatus.textContent === m.loading) locationStatus.textContent = '';
@@ -217,6 +224,7 @@ export async function render(root, { signal } = {}) {
   for (const f of [lat, lon, radius, k, mode, consumption, fuel, maxTour, source, listSelect, scenario].filter(Boolean)) {
     f.node.addEventListener('input', () => {
       if (f === lat || f === lon) locationStatus.textContent = '';
+      if (f === lat || f === lon || f === radius) choices.replaceChildren();
       toggle(); invalidate();
     });
   }
