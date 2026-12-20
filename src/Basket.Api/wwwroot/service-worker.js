@@ -1,9 +1,9 @@
 // Обновен кеш за основата на клиента. Не кешираме API, mock или лични данни.
-const CACHE = 'static-v6';
+const CACHE = 'static-v7';
 const FILES = [
   '/', '/index.html', '/css/app.css', '/manifest.webmanifest',
   '/js/app.js', '/js/basket-form.js', '/js/basket-map.js', '/js/auth.js', '/js/list-editor.js', '/js/mock-lists.js', '/js/api.js', '/js/messages.bg.js', '/js/mock-api.js', '/js/ui.js',
-  '/js/product-data.js', '/js/product-map.js', '/js/product-chart.js', '/js/views/basket.js', '/js/views/product.js', '/js/views/lists.js', '/js/views/admin.js',
+  '/js/admin-data.js', '/js/mock-admin.js', '/js/product-data.js', '/js/product-map.js', '/js/product-chart.js', '/js/views/basket.js', '/js/views/product.js', '/js/views/lists.js', '/js/views/admin.js',
   '/icons/icon-192.png', '/icons/icon-512.png',
 ];
 self.addEventListener('install', event => event.waitUntil(

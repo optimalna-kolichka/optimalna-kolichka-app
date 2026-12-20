@@ -7,5 +7,23 @@
     "geoStatus": 2,
     "lat": null,
     "lon": null
+  },
+  {
+    "id": 104,
+    "chain": "Примерна верига А",
+    "kzpObjectName": "Чакащ примерен адрес",
+    "ekatte": "68134",
+    "geoStatus": 0,
+    "lat": null,
+    "lon": null
+  },
+  {
+    "id": 105,
+    "chain": "Примерна верига А",
+    "kzpObjectName": "Намерен примерен адрес",
+    "ekatte": "68134",
+    "geoStatus": 1,
+    "lat": 42.6977,
+    "lon": 23.3219
   }
 ]

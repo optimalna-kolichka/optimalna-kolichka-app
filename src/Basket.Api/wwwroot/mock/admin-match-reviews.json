@@ -17,5 +17,43 @@
       "qty": 1,
       "unit": "л"
     }
+  },
+  {
+    "id": 32,
+    "sim": 0.71,
+    "status": "Pending",
+    "a": {
+      "chainProductId": 504,
+      "name": "Хляб 500 г",
+      "chain": "Примерна верига А",
+      "qty": 0.5,
+      "unit": "кг"
+    },
+    "b": {
+      "chainProductId": 502,
+      "name": "Хляб 500 г",
+      "chain": "Примерна верига Б",
+      "qty": 0.5,
+      "unit": "кг"
+    }
+  },
+  {
+    "id": 33,
+    "sim": 0.69,
+    "status": "Pending",
+    "a": {
+      "chainProductId": 505,
+      "name": "Чай марка А",
+      "chain": "Примерна верига А",
+      "qty": 0.1,
+      "unit": "кг"
+    },
+    "b": {
+      "chainProductId": 506,
+      "name": "Чай марка Б",
+      "chain": "Примерна верига Б",
+      "qty": 0.1,
+      "unit": "кг"
+    }
   }
 ]
