@@ -1,5 +1,6 @@
 // Само при изрично ?mock=1; никога не изпраща заявки към реалния API.
 import { mockLists } from './mock-lists.js';
+import { mockAdmin } from './mock-admin.js';
 const routes = [
   ['GET', /^\/api\/status$/, 'status.json'],
   ['GET', /^\/api\/settings\/defaults$/, 'defaults.json'],
@@ -95,6 +96,8 @@ export async function mockFetch(method, url, signal, body) {
   if (protectedRoute && !session.isAuthenticated) return error(401, 'AUTH_REQUIRED');
   if (admin && !session.isAdmin) return error(403, 'FORBIDDEN');
   if (/^\/api\/lists(?:\/|$)/.test(url.pathname)) return mockLists(method, url, body, { ...session }, demoUsers, signal);
+  const adminResult = await mockAdmin(method, url, signal, body);
+  if (adminResult) return adminResult;
   const match = mockRoute(method, url);
   if (!match) return new Response(JSON.stringify({ errorCode: 'MOCK_UNAVAILABLE' }), { status: 501 });
   let [file, status] = match;

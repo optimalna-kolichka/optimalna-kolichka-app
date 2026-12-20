@@ -108,3 +108,21 @@ details > .basket-pair { margin: .75rem 0; }
   .product-offers { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .price-chart { height: 380px; }
 }
+
+/* FR-27: отделни секции, скромни контроли и четими записи на телефон. */
+.admin-fields { min-width: 0; border: 0; padding: 0; margin: 0; }
+.admin-columns > .panel { min-width: 0; }
+.admin-record { min-width: 0; border: 1px solid var(--border); border-radius: .65rem; padding: .8rem; }
+.admin-record h3 { margin-bottom: .5rem; }
+.admin-record dl { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
+.admin-record .row { margin-top: .75rem; }
+.admin-record ul { margin-bottom: .4rem; }
+.admin-status:empty { display: none; }
+.admin-status { margin: 0; }
+.admin-date-pair { display: grid; grid-template-columns: minmax(0, 1fr); gap: .65rem; }
+.admin-product-pair { display: grid; grid-template-columns: minmax(0, 1fr); gap: .6rem; }
+.admin-product-pair > div { background: var(--background); border-radius: .5rem; padding: .6rem; min-width: 0; }
+.admin-product-pair dl { grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 768px) {
+  .admin-date-pair, .admin-product-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

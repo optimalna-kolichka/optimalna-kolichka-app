@@ -10,5 +10,57 @@
     "storesNoGeo": 1,
     "error": null,
     "nextAttemptAt": null
+  },
+  {
+    "day": "2026-12-15",
+    "status": "Failed",
+    "attempts": 4,
+    "chains": 0,
+    "stores": 0,
+    "rows": 0,
+    "rejected": {},
+    "storesNoGeo": 0,
+    "error": "Демонстрация: архивът е недостъпен.",
+    "nextAttemptAt": null
+  },
+  {
+    "day": "2026-12-14",
+    "status": "Incomplete",
+    "attempts": 2,
+    "chains": 1,
+    "stores": 1,
+    "rows": 45,
+    "rejected": {
+      "Невалидна цена": 3
+    },
+    "storesNoGeo": 1,
+    "error": "Демонстрация: липсва една верига.",
+    "nextAttemptAt": "2026-12-16T08:00:00Z"
+  },
+  {
+    "day": "2026-12-13",
+    "status": "Incomplete",
+    "attempts": 4,
+    "chains": 1,
+    "stores": 1,
+    "rows": 30,
+    "rejected": {
+      "Невалидна цена": 2
+    },
+    "storesNoGeo": 1,
+    "error": "Демонстрация: изчерпани опити.",
+    "nextAttemptAt": null
+  },
+  {
+    "day": "2026-12-12",
+    "status": "Pending",
+    "attempts": 0,
+    "chains": 0,
+    "stores": 0,
+    "rows": 0,
+    "rejected": {},
+    "storesNoGeo": 1,
+    "error": null,
+    "nextAttemptAt": "2026-12-16T10:00:00Z"
   }
 ]
