@@ -129,13 +129,18 @@ public class KzpRowValidatorTests
         Assert.Equal(12.50m, result.RetailPrice);
     }
 
-    [Fact]
-    public void Validate_InvalidPromoPrice_ReturnsInvalidResult()
+    [Theory]
+    [InlineData("abc")]
+    [InlineData("-1.20")]
+    [InlineData("1,2.3")]
+    public void Validate_InvalidPromoPrice_MeansNoPromotion(string promo)
     {
+        // FR-02 (б): нечислова или отрицателна промоция не е причина за отхвърляне.
         var result = _validator.Validate(
-            CreateRow(promo: "abc"));
+            CreateRow(promo: promo));
 
-        Assert.False(result.IsValid);
-        Assert.Contains("Invalid promo price", result.Errors);
+        Assert.True(result.IsValid);
+        Assert.Null(result.PromoPrice);
+        Assert.Empty(result.Errors);
     }
 }

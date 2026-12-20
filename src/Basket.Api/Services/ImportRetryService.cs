@@ -42,71 +42,80 @@ public sealed class ImportRetryService : IImportRetryService
         _snapshotCache = snapshotCache;
         _logger = logger;
     }
-
     public Task ExecuteAttemptAsync(DateOnly day, CancellationToken ct)
-        => ExecuteAttemptCoreAsync(day, false, ct);
+        => ExecuteAttemptCoreAsync(day, AttemptKind.Yesterday, ct);
+
+    public Task ImportMissedDayAsync(DateOnly day, CancellationToken ct)
+        => ExecuteAttemptCoreAsync(day, AttemptKind.MissedDay, ct);
 
     public Task RetryIncompleteAsync(DateOnly day, CancellationToken ct)
-        => ExecuteAttemptCoreAsync(day, true, ct);
+        => ExecuteAttemptCoreAsync(day, AttemptKind.IncompleteRetry, ct);
+
+    private enum AttemptKind
+    {
+        Yesterday,
+        MissedDay,
+        IncompleteRetry
+    }
 
     private async Task ExecuteAttemptCoreAsync(
-        DateOnly day,
-        bool allowIncomplete,
-        CancellationToken ct)
+    DateOnly day,
+    AttemptKind kind,
+    CancellationToken ct)
     {
         var run = await _db.ImportRuns
             .SingleOrDefaultAsync(x => x.Day == day, ct);
 
-        if (run is null)
+        if (kind == AttemptKind.IncompleteRetry)
         {
-            if (allowIncomplete)
+            if (run is null || run.Status != ImportStatus.Incomplete)
+                return;
+        }
+        else
+        {
+            if (run is null)
+            {
+                run = new ImportRunEntity
+                {
+                    Day = day,
+                    Status = ImportStatus.Pending,
+                    Attempts = 0,
+                    Rejected = "{}"
+                };
+
+                _db.ImportRuns.Add(run);
+            }
+
+            // Success, Incomplete and Failed are final statuses for normal imports.
+            if (run.Status != ImportStatus.Pending)
                 return;
 
-            run = new ImportRunEntity
+            if (run.Attempts >= MaxAttempts)
             {
-                Day = day,
-                Status = ImportStatus.Pending,
-                Attempts = 0,
-                Rejected = "{}"
-            };
+                run.Status = ImportStatus.Failed;
+                run.NextAttemptAt = null;
+                await _db.SaveChangesAsync(ct);
+                return;
+            }
 
-            _db.ImportRuns.Add(run);
-        }
+            if (run.NextAttemptAt.HasValue &&
+                run.NextAttemptAt.Value > DateTimeOffset.UtcNow)
+            {
+                return;
+            }
 
-        if (run.Status == ImportStatus.Success ||
-            run.Status == ImportStatus.Failed ||
-            (run.Status == ImportStatus.Incomplete && !allowIncomplete) ||
-            (allowIncomplete && run.Status != ImportStatus.Incomplete))
-        {
-            return;
-        }
-
-        if (run.Attempts >= MaxAttempts)
-        {
-            run.Status = ImportStatus.Failed;
+            run.Attempts++;
             run.NextAttemptAt = null;
+            run.Error = null;
+
             await _db.SaveChangesAsync(ct);
-            return;
         }
-
-        if (run.NextAttemptAt.HasValue &&
-            run.NextAttemptAt.Value > DateTimeOffset.UtcNow)
-        {
-            return;
-        }
-
-        run.Attempts++;
-        run.Status = ImportStatus.Pending;
-        run.NextAttemptAt = null;
-        run.Error = null;
-
-        await _db.SaveChangesAsync(ct);
 
         var attempt = run.Attempts;
 
         _logger.LogInformation(
-            "Starting import for {Day}. Attempt {Attempt}/{MaxAttempts}.",
-            day, attempt, MaxAttempts);
+            "Starting import for {Day} ({Kind}). Attempt {Attempt}/{MaxAttempts}.",
+            day, kind, attempt, MaxAttempts);
 
         long importStartedAt = 0;
         var importCommitted = false;
@@ -116,6 +125,19 @@ public sealed class ImportRetryService : IImportRetryService
             importStartedAt = Stopwatch.GetTimestamp();
 
             var result = await _importer.ImportDayAsync(day, ct);
+
+            if (result.Status == ImportStatus.Failed)
+            {
+                await RecordFailureAsync(
+                    run,
+                    kind,
+                    attempt,
+                    isMissingOrCorrupt: true,
+                    result.Error,
+                    ct);
+
+                return;
+            }
 
             run.Status = result.Status;
             run.Chains = result.Chains;
@@ -127,31 +149,13 @@ public sealed class ImportRetryService : IImportRetryService
             run.Error = result.Error;
             run.NextAttemptAt = null;
 
-            if (result.Status == ImportStatus.Failed)
-            {
-                ScheduleRetry(run, attempt);
-            }
-            else if (result.Status == ImportStatus.Incomplete)
-            {
-                ScheduleIncompleteRetry(run, attempt);
-            }
-
             await _db.SaveChangesAsync(ct);
 
-            importCommitted =
-                result.Status is ImportStatus.Success or ImportStatus.Incomplete;
+            importCommitted = true;
 
             _logger.LogInformation(
                 "Import for {Day} finished with status {Status}.",
                 day, run.Status);
-
-            if (run.Status == ImportStatus.Incomplete &&
-                run.NextAttemptAt.HasValue)
-            {
-                _logger.LogWarning(
-                    "Import for {Day} is incomplete. Next retry scheduled at {NextAttemptAt}.",
-                    day, run.NextAttemptAt.Value);
-            }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -159,31 +163,75 @@ public sealed class ImportRetryService : IImportRetryService
         }
         catch (Exception ex)
         {
-            run.Error = ex.Message;
-            ScheduleRetry(run, attempt);
-            await _db.SaveChangesAsync(ct);
-
             _logger.LogError(
                 ex,
                 "Import for {Day} failed on attempt {Attempt}/{MaxAttempts}.",
                 day, attempt, MaxAttempts);
 
+            await RecordFailureAsync(
+                run,
+                kind,
+                attempt,
+                IsMissingOrCorrupt(ex),
+                ex.Message,
+                ct);
+
             return;
         }
 
-        // Promotions are assessed before the snapshot refresh, which reads their classes (architecture 4.1.4).
+        // Matching runs first because it fills CanonicalId, Qty and Unit.
+        if (importCommitted)
+            await RunProductMatchingAsync(day, ct);
+
+        // Promotion assessment must finish before snapshot refresh.
         if (importCommitted)
             await AssessPromotionsAsync(day, ct);
 
-        // Snapshot refresh is deliberately outside the import retry block.
+        // Snapshot refresh remains outside the import retry block.
         if (importCommitted)
             await RefreshSnapshotAsync(day, importStartedAt, ct);
-
-        // Matching failure must not invalidate an already committed import.
-        if (importCommitted)
-            await RunProductMatchingAsync(day, ct);
     }
+    private static bool IsMissingOrCorrupt(Exception ex)
+        => ex is InvalidDataException
+           || ex is HttpRequestException
+           {
+               StatusCode: System.Net.HttpStatusCode.NotFound
+           };
 
+    private async Task RecordFailureAsync(
+        ImportRunEntity run,
+        AttemptKind kind,
+        short attempt,
+        bool isMissingOrCorrupt,
+        string? error,
+        CancellationToken ct)
+    {
+        switch (kind)
+        {
+            case AttemptKind.IncompleteRetry:
+                run.Status = ImportStatus.Incomplete;
+                run.NextAttemptAt = null;
+                run.Error = error;
+                break;
+
+            case AttemptKind.MissedDay when isMissingOrCorrupt:
+                run.Status = ImportStatus.Failed;
+                run.NextAttemptAt = null;
+                run.Error = error;
+                break;
+
+            case AttemptKind.MissedDay:
+                _db.ImportRuns.Remove(run);
+                break;
+
+            default:
+                run.Error = error;
+                ScheduleRetry(run, attempt);
+                break;
+        }
+
+        await _db.SaveChangesAsync(ct);
+    }
     private async Task RefreshSnapshotAsync(
         DateOnly day,
         long importStartedAt,

@@ -71,118 +71,70 @@ public sealed class DailyImportWorker : BackgroundService
         var yesterday = DateOnly.FromDateTime(localNow.DateTime).AddDays(-1);
         var firstDay = yesterday.AddDays(-37);
 
-        // 1. Find due Pending and Incomplete imports.
-        List<(DateOnly Day, ImportStatus Status)> dueRetries;
+        // 1. Due retries of days that wait for their next attempt (FR-03).
+        List<DateOnly> dueRetries;
 
         await using (var scope = _scopeFactory.CreateAsyncScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
 
-            var runs = await db.ImportRuns
+            dueRetries = await db.ImportRuns
                 .AsNoTracking()
                 .Where(x =>
-                    (x.Status == ImportStatus.Pending ||
-                     x.Status == ImportStatus.Incomplete) &&
+                    x.Status == ImportStatus.Pending &&
                     (x.NextAttemptAt == null || x.NextAttemptAt <= utcNow))
                 .OrderBy(x => x.Day)
-                .Select(x => new { x.Day, x.Status })
+                .Select(x => x.Day)
                 .ToListAsync(ct);
-
-            dueRetries = runs
-                .Select(x => (x.Day, x.Status))
-                .ToList();
         }
-        // 2. Retry each day using the correct retry method.
-        var hasUnresolvedRetry = false;
 
-        foreach (var retry in dueRetries)
+        foreach (var day in dueRetries)
         {
             ct.ThrowIfCancellationRequested();
 
-            _logger.LogInformation(
-                "Retrying {Day}. Previous status: {Status}.",
-                retry.Day,
-                retry.Status);
+            _logger.LogInformation("Retrying import for {Day}.", day);
 
-            await ExecuteDayAsync(
-                retry.Day,
-                retry.Status == ImportStatus.Incomplete,
-                ct);
-
-            var updatedStatus = await GetImportStatusAsync(retry.Day, ct);
-            if (updatedStatus.HasValue &&
-                updatedStatus.Value != ImportStatus.Success)
-            {
-                hasUnresolvedRetry = true;
-
-                _logger.LogWarning(
-                    "Import for {Day} is still {Status}. " +
-                    "Catch-up will be paused after all due retries are processed.",
-                    retry.Day,
-                    updatedStatus);
-            }
+            await ExecuteDayAsync(day, isYesterday: true, ct);
         }
-        if (hasUnresolvedRetry)
-        {
-            _logger.LogWarning(
-                "Catch-up paused because one or more retries remain unresolved.");
 
-            return;
-        }
-        // 3. Do not start catch-up before the configured local time.
+        // 2. Do not start catch-up before the configured local time.
         if (TimeOnly.FromDateTime(localNow.DateTime) < startTime)
             return;
 
-        // 4. Recalculate the latest successful day after retries.
-        var latestSuccessful = await GetLatestSuccessfulDayAsync(ct);
+        // 3. FR-01: missed days after the latest day with a final status
+        // (Success, Incomplete or Failed), at most 38 days back.
+        var latestFinal = await GetLatestFinalDayAsync(ct);
 
-        var catchUpStart = firstDay;
+        var catchUpStart = latestFinal.HasValue && latestFinal.Value >= firstDay
+            ? latestFinal.Value.AddDays(1)
+            : firstDay;
 
-        if (latestSuccessful.HasValue &&
-            latestSuccessful.Value >= firstDay)
-        {
-            catchUpStart = latestSuccessful.Value.AddDays(1);
-        }
-
-        // 5. If an unresolved import exists in the catch-up range,
-        // wait for its retry instead of skipping over it.
-        var blocker = await GetFirstBlockingImportAsync(
-            catchUpStart,
-            yesterday,
-            ct);
-
-        if (blocker.HasValue)
-        {
-            _logger.LogInformation(
-                "Catch-up paused at {Day}: import status is {Status}. " +
-                "Waiting for its next retry.",
-                blocker.Value.Day,
-                blocker.Value.Status);
-
-            return;
-        }
-
-        // 6. Import missing days sequentially.
+        // 4. Days are imported only in order.
         for (var day = catchUpStart; day <= yesterday; day = day.AddDays(1))
         {
             ct.ThrowIfCancellationRequested();
 
-            _logger.LogInformation(
-                "Starting catch-up import for {Day}.",
-                day);
+            if (await GetImportStatusAsync(day, ct) == ImportStatus.Pending)
+            {
+                _logger.LogInformation(
+                    "Catch-up paused at {Day}: waiting for its next retry.", day);
+                return;
+            }
 
-            await ExecuteDayAsync(day, false, ct);
+            _logger.LogInformation("Starting catch-up import for {Day}.", day);
+
+            await ExecuteDayAsync(day, isYesterday: day == yesterday, ct);
 
             var status = await GetImportStatusAsync(day, ct);
 
-            if (status.HasValue &&
-                status.Value != ImportStatus.Success)
+            // No record: network error or timeout on a missed day.
+            // Pending: the previous day waits for a retry.
+            if (status is null or ImportStatus.Pending)
             {
                 _logger.LogWarning(
-                    "Catch-up stopped at {Day}: import status is {Status}. " +
-                    "The next day will not be imported until this day succeeds.",
+                    "Catch-up stopped at {Day}: status is {Status}. It continues on the next run.",
                     day,
-                    status);
+                    status?.ToString() ?? "not recorded");
 
                 return;
             }
@@ -191,7 +143,7 @@ public sealed class DailyImportWorker : BackgroundService
 
     private async Task ExecuteDayAsync(
         DateOnly day,
-        bool retryIncomplete,
+        bool isYesterday,
         CancellationToken ct)
     {
         await using var scope = _scopeFactory.CreateAsyncScope();
@@ -199,17 +151,17 @@ public sealed class DailyImportWorker : BackgroundService
         var retryService =
             scope.ServiceProvider.GetRequiredService<IImportRetryService>();
 
-        if (retryIncomplete)
-        {
-            await retryService.RetryIncompleteAsync(day, ct);
-        }
-        else
+        if (isYesterday)
         {
             await retryService.ExecuteAttemptAsync(day, ct);
         }
+        else
+        {
+            await retryService.ImportMissedDayAsync(day, ct);
+        }
     }
 
-    private async Task<DateOnly?> GetLatestSuccessfulDayAsync(
+    private async Task<DateOnly?> GetLatestFinalDayAsync(
         CancellationToken ct)
     {
         await using var scope = _scopeFactory.CreateAsyncScope();
@@ -218,7 +170,7 @@ public sealed class DailyImportWorker : BackgroundService
 
         return await db.ImportRuns
             .AsNoTracking()
-            .Where(x => x.Status == ImportStatus.Success)
+            .Where(x => x.Status != ImportStatus.Pending)
             .MaxAsync(x => (DateOnly?)x.Day, ct);
     }
 
@@ -235,30 +187,5 @@ public sealed class DailyImportWorker : BackgroundService
             .Where(x => x.Day == day)
             .Select(x => (ImportStatus?)x.Status)
             .SingleOrDefaultAsync(ct);
-    }
-
-    private async Task<(DateOnly Day, ImportStatus Status)?>
-        GetFirstBlockingImportAsync(
-            DateOnly fromDay,
-            DateOnly toDay,
-            CancellationToken ct)
-    {
-        await using var scope = _scopeFactory.CreateAsyncScope();
-
-        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-
-        var blocker = await db.ImportRuns
-            .AsNoTracking()
-            .Where(x =>
-                x.Day >= fromDay &&
-                x.Day <= toDay &&
-                x.Status != ImportStatus.Success)
-            .OrderBy(x => x.Day)
-            .Select(x => new { x.Day, x.Status })
-            .FirstOrDefaultAsync(ct);
-
-        return blocker is null
-            ? null
-            : (blocker.Day, blocker.Status);
     }
 }

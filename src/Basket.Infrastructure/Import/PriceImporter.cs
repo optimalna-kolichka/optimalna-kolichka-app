@@ -72,30 +72,26 @@ public sealed class PriceImporter : IPriceImporter
         NpgsqlTransaction transaction,
         CancellationToken ct)
     {
+        // FR-02 (г): при повторен запис за същия продукт, обект и ден се приема първият.
         const string sql = """
-            WITH duplicate_groups AS
+            WITH later_copies AS
             (
-                SELECT
-                    "ChainName",
-                    "Ekatte",
-                    "StoreName",
-                    "ProductCode"
-                FROM "PriceImportStage"
-                GROUP BY
-                    "ChainName",
-                    "Ekatte",
-                    "StoreName",
-                    "ProductCode"
-                HAVING COUNT(*) > 1
+                SELECT "RowNo"
+                FROM
+                (
+                    SELECT
+                        "RowNo",
+                        ROW_NUMBER() OVER (
+                            PARTITION BY "ChainName", "Ekatte", "StoreName", "ProductCode"
+                            ORDER BY "RowNo") AS copy
+                    FROM "PriceImportStage"
+                ) numbered
+                WHERE copy > 1
             ),
             deleted AS
             (
-                DELETE FROM "PriceImportStage" AS stage
-                USING duplicate_groups AS duplicates
-                WHERE stage."ChainName" = duplicates."ChainName"
-                  AND stage."Ekatte" = duplicates."Ekatte"
-                  AND stage."StoreName" = duplicates."StoreName"
-                  AND stage."ProductCode" = duplicates."ProductCode"
+                DELETE FROM "PriceImportStage"
+                WHERE "RowNo" IN (SELECT "RowNo" FROM later_copies)
                 RETURNING 1
             )
             SELECT COUNT(*) FROM deleted;
@@ -157,6 +153,10 @@ public sealed class PriceImporter : IPriceImporter
                 0,
                 summaries.Sum(x => x.Rows) - duplicateCount);
 
+            // FR-02: архив без нито един валиден запис се смята за повреден (FR-03).
+            if (rows == 0)
+                throw new InvalidDataException("В архива няма нито един валиден запис.");
+
             // Check completeness BEFORE changing existing prices.
             completeness = await _stage.CheckCompletenessAsync(
                 day, connection, transaction, ct);
@@ -165,11 +165,12 @@ public sealed class PriceImporter : IPriceImporter
       ? ImportStatus.Success
       : ImportStatus.Incomplete;
 
+            // FR-04: отчетът показва липсващите вериги.
             string? importError = completeness.IsComplete
-    ? null
-    : $"Archive is incomplete. Received {completeness.Chains} chains " +
-      $"and {completeness.Stores} stores. " +
-      "Previously imported chains or stores are missing.";
+                ? null
+                : $"Непълен архив: {completeness.Chains} вериги и {completeness.Stores} обекта. " +
+                  (completeness.MissingChains is null ? "" : $"Липсващи вериги: {completeness.MissingChains}. ") +
+                  (completeness.MissingStores == 0 ? "" : $"Липсващи обекти: {completeness.MissingStores}.");
             await _stage.PrepareReimportDayAsync(
                 day, connection, transaction, ct);
 

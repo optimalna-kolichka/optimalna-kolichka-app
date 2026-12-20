@@ -10,7 +10,9 @@ public sealed record ImportCompleteness(
     int Chains,
     int Stores,
     int StoresNoGeo,
-    bool IsComplete);
+    bool IsComplete,
+    string? MissingChains = null,
+    int MissingStores = 0);
 
 public sealed class PriceImportStage
 {
@@ -59,7 +61,9 @@ public sealed class PriceImportStage
                 "ProductCode" text NOT NULL,
                 "Category" smallint NOT NULL,
                 "Retail" numeric(10,2) NOT NULL,
-                "Promo" numeric(10,2)
+                "Promo" numeric(10,2),
+                -- Редът в архива: при дубликати се приема първият (FR-02 г).
+                "RowNo" bigint GENERATED ALWAYS AS IDENTITY
             ) ON COMMIT DROP;
             """;
 
@@ -179,7 +183,12 @@ public sealed class PriceImportStage
             ),
             (SELECT COUNT(*)::integer FROM missing_chains),
             (SELECT COUNT(*)::integer FROM recent_chains),
-            (SELECT COUNT(*)::integer FROM missing_stores);
+            (SELECT COUNT(*)::integer FROM missing_stores),
+            (
+                SELECT string_agg(c."Name", ', ' ORDER BY c."Name")
+                FROM missing_chains mc
+                JOIN "Chains" c ON RIGHT(c."Name", 9) = mc."ChainKey"
+            );
         """;
 
         await using var command = new NpgsqlCommand(sql, connection, transaction);
@@ -196,6 +205,7 @@ public sealed class PriceImportStage
         var missingChains = reader.GetInt32(3);
         var recentChains = reader.GetInt32(4);
         var missingStores = reader.GetInt32(5);
+        var missingChainNames = reader.IsDBNull(6) ? null : reader.GetString(6);
         var isComplete =
      chains > 0 &&
      missingChains == 0 &&
@@ -205,7 +215,9 @@ public sealed class PriceImportStage
             chains,
             stores,
             storesNoGeo,
-            isComplete);
+            isComplete,
+            missingChainNames,
+            missingStores);
     }
 
 
@@ -319,7 +331,7 @@ public sealed class PriceImportStage
 
             await using var command = new NpgsqlCommand(sql, connection, transaction)
             {
-                CommandTimeout = 180
+                CommandTimeout = 600 // NFR-02: до 10 минути за целия внос; на по-бавна машина първият ден е най-дълъг
             };
 
             var affected = await command.ExecuteNonQueryAsync(ct);
@@ -439,47 +451,12 @@ public sealed class PriceImportStage
                 {
                     await plannerCommand.ExecuteNonQueryAsync(ct);
                 }
-
-                await using var countCommand = new NpgsqlCommand(
-                    """SELECT COUNT(*) FROM pg_temp."PriceImportStage" """,
-                    connection,
-                    transaction);
-
-                var stageCount = await countCommand.ExecuteScalarAsync(ct);
-                Console.WriteLine($"[IMPORT] Stage rows: {stageCount}");
-
-                Console.WriteLine("[IMPORT] Query execution plan:");
-
-                await using var explainCommand = new NpgsqlCommand(
-                    $"EXPLAIN (VERBOSE, COSTS, SETTINGS) {sql}",
-                    connection,
-                    transaction)
-                {
-                    CommandTimeout = 30
-                };
-
-                explainCommand.Parameters.AddWithValue(
-                    "day",
-                    NpgsqlDbType.Date,
-                    day.ToDateTime(TimeOnly.MinValue));
-
-                explainCommand.Parameters.AddWithValue(
-                    "previousDay",
-                    NpgsqlDbType.Date,
-                    previousDay.ToDateTime(TimeOnly.MinValue));
-
-                await using var reader = await explainCommand.ExecuteReaderAsync(ct);
-
-                while (await reader.ReadAsync(ct))
-                {
-                    Console.WriteLine(reader.GetString(0));
-                }
             }
 
             await using var command = new NpgsqlCommand(
                 sql, connection, transaction)
             {
-                CommandTimeout = 180
+                CommandTimeout = 600 // NFR-02: до 10 минути за целия внос; на по-бавна машина първият ден е най-дълъг
             };
 
             command.Parameters.AddWithValue(
@@ -498,8 +475,8 @@ public sealed class PriceImportStage
                 $"elapsed={stopwatch.Elapsed}");
         }
 
-        // Split any existing interval that covers the imported day.
-        // This is required for historical backfills as well as current imports.
+        // Split an interval that covers the imported day only when the price changed;
+        // an unchanged price keeps its interval (т. 4.1.1, сливане в интервали).
         const string closeChangedSql = """
     UPDATE "PriceIntervals" price
     SET "ToDay" = @previousDay
@@ -516,7 +493,9 @@ public sealed class PriceImportStage
     WHERE price."StoreId" = store."Id"
       AND price."ChainProductId" = product."Id"
       AND price."FromDay" < @day
-      AND (price."ToDay" IS NULL OR price."ToDay" >= @day);
+      AND (price."ToDay" IS NULL OR price."ToDay" >= @day)
+      AND (price."Retail" IS DISTINCT FROM stage."Retail"
+           OR price."Promo" IS DISTINCT FROM stage."Promo");
     """;
 
         await ExecuteStepAsync("Close existing intervals for imported prices", closeChangedSql);
@@ -653,6 +632,21 @@ public sealed class PriceImportStage
         // The imported interval ends immediately before the next known
         // interval. This prevents overlap and preserves newer prices.
         const string insertNewSql = """
+    WITH covering AS
+    (
+        -- An interval that still covers the day has the same price: it is kept.
+        SELECT "StoreId", "ChainProductId"
+        FROM "PriceIntervals"
+        WHERE "FromDay" <= @day
+          AND ("ToDay" IS NULL OR "ToDay" >= @day)
+    ),
+    next_price AS
+    (
+        SELECT "StoreId", "ChainProductId", MIN("FromDay") AS "FromDay"
+        FROM "PriceIntervals"
+        WHERE "FromDay" > @day
+        GROUP BY "StoreId", "ChainProductId"
+    )
     INSERT INTO "PriceIntervals"
     ("StoreId", "ChainProductId", "FromDay", "ToDay", "Retail", "Promo")
     SELECT
@@ -672,21 +666,15 @@ public sealed class PriceImportStage
     JOIN "ChainProducts" product
       ON product."ChainId" = chain."Id"
      AND product."Code" = stage."ProductCode"
-    LEFT JOIN LATERAL
-    (
-        SELECT MIN(existing."FromDay") AS "FromDay"
-        FROM "PriceIntervals" existing
-        WHERE existing."StoreId" = store."Id"
-          AND existing."ChainProductId" = product."Id"
-          AND existing."FromDay" > @day
-    ) next_price ON TRUE
+    LEFT JOIN next_price
+      ON next_price."StoreId" = store."Id"
+     AND next_price."ChainProductId" = product."Id"
     WHERE NOT EXISTS
     (
         SELECT 1
-        FROM "PriceIntervals" existing
-        WHERE existing."StoreId" = store."Id"
-          AND existing."ChainProductId" = product."Id"
-          AND existing."FromDay" = @day
+        FROM covering
+        WHERE covering."StoreId" = store."Id"
+          AND covering."ChainProductId" = product."Id"
     );
     """;
 

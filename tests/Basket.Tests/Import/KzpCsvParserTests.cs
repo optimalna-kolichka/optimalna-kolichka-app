@@ -13,6 +13,9 @@ public class KzpCsvParserTests
     [InlineData("702", "00702")]
     [InlineData("2676", "02676")]
     [InlineData("7598", "07598")]
+    [InlineData("15", "00015")]
+    [InlineData("0007702", "07702")]
+    [InlineData(" 68134 ", "68134")]
     public void Parse_EkatteWithoutLeadingZeros_NormalizesToFiveDigits(
      string ekatte,
      string expected)
