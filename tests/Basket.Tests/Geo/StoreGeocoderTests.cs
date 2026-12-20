@@ -127,6 +127,45 @@ public class StoreGeocoderTests
         Assert.Equal(GeoOutcome.Pending, outcome);
     }
 
+    [Theory]
+    [InlineData("142 - София/ул. Ботевградско шосе")]   // улица без номер
+    [InlineData("Магазин София 2")]                      // без улица: само името на обекта
+    public async Task LocateAsync_DoesNotAskNominatimForTheAddress_WithoutStreetAndNumber(string objectName)
+    {
+        TownReturns(Place("boundary", "administrative", "city", "София", SofiaBox));
+        _overpass.Setup(o => o.FindBrandStoresAsync("Lidl", SofiaBox, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new GeoPoint(42.70, 23.30)]);
+
+        var outcome = await Create().LocateAsync(Task1 with { KzpObjectName = objectName }, CancellationToken.None);
+
+        // Резервното търсене по марката остава: веригата има един обект тук и в КЗП, и в OpenStreetMap.
+        Assert.Equal(GeoOutcome.Found(new GeoPoint(42.70, 23.30)), outcome);
+        _nominatim.Verify(n => n.SearchAsync("София", GeocodeQueue.Background, It.IsAny<CancellationToken>()), Times.Once);
+        _nominatim.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task LocateAsync_SkipsTheBrandFallback_WhenKzpHasSeveralChainStoresInTheSettlement()
+    {
+        // Минимарт в Казичене: улицата без сграда, а КЗП има много обекти на веригата в София.
+        AddressReturns(Place("highway", "tertiary", "road"));
+
+        var outcome = await Create().LocateAsync(Task1 with { ChainStoresHere = 12 }, CancellationToken.None);
+
+        Assert.Equal(GeoOutcome.NotFound, outcome);
+        _nominatim.Verify(n => n.SearchAsync("Витоша 10, София", GeocodeQueue.Background, It.IsAny<CancellationToken>()), Times.Once);
+        _nominatim.VerifyNoOtherCalls();
+        _overpass.VerifyNoOtherCalls();
+    }
+
+    [Theory]
+    [InlineData("Ботевградско шосе 515", true)]
+    [InlineData("Никола Петков 34", true)]
+    [InlineData("Ботевградско шосе", false)]
+    [InlineData(null, false)]
+    public void HasHouseNumber_NeedsADigit(string? street, bool expected)
+        => Assert.Equal(expected, StoreGeocoder.HasHouseNumber(street));
+
     [Fact]
     public async Task LocateAsync_StaysPending_WhenEkatteIsUnknown()
     {

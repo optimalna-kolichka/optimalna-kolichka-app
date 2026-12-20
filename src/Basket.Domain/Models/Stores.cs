@@ -18,8 +18,11 @@ public record CandidateStore(
 /// </summary>
 public record CandidateSet(GeoPoint Origin, IReadOnlyList<CandidateStore> Stores, DistanceMatrix Distances);
 
-/// <summary>Обект за геокодиране: адресът е полето „Търговски обект“ от КЗП (FR-05).</summary>
-public record StoreGeoTask(int StoreId, string ChainName, string KzpObjectName, string Ekatte);
+/// <summary>
+/// Обект за геокодиране: адресът е полето „Търговски обект“ от КЗП (FR-05).
+/// ChainStoresHere е броят обекти на същата верига в същото населено място.
+/// </summary>
+public record StoreGeoTask(int StoreId, string ChainName, string KzpObjectName, string Ekatte, int ChainStoresHere = 1);
 
 /// <summary>Ред от административния отчет за обектите (FR-27).</summary>
 public record StoreAdminRow(

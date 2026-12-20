@@ -14,7 +14,8 @@ public readonly record struct GeoOutcome(GeoStatus Status, GeoPoint? Location)
 
 /// <summary>
 /// Координатите на един обект по FR-05 и т. 4.1.2: Nominatim по адреса и населеното място,
-/// после резервно Overpass по марката на веригата, прието само при единствен обект на веригата там.
+/// после резервно Overpass по марката на веригата, прието само при единствен обект на веригата там
+/// (и в данните на КЗП, и в OpenStreetMap).
 /// </summary>
 public sealed class StoreGeocoder(
     GeoDirectory directory,
@@ -47,11 +48,15 @@ public sealed class StoreGeocoder(
         try
         {
             // Адресите на КЗП носят кода и името на обекта („123 - Бургас/ул. Транспортна 21“); търси се само улицата.
-            var street = PlaceNames.StreetAddress(store.KzpObjectName) ?? store.KzpObjectName;
-            var place = await nominatim.SearchAsync(
-                $"{street}, {PlaceNames.WithoutPrefix(settlement)}", GeocodeQueue.Background, ct);
-            if (place is not null && IsAcceptedForStore(place, settlement))
-                return GeoOutcome.Found(place.Location);
+            // Без улица с номер Nominatim връща случаен обект по името или по улицата, затова не се пита.
+            var street = PlaceNames.StreetAddress(store.KzpObjectName);
+            if (HasHouseNumber(street))
+            {
+                var place = await nominatim.SearchAsync(
+                    $"{street}, {PlaceNames.WithoutPrefix(settlement)}", GeocodeQueue.Background, ct);
+                if (place is not null && IsAcceptedForStore(place, settlement))
+                    return GeoOutcome.Found(place.Location);
+            }
 
             return await FallbackAsync(store, settlement, ct);
         }
@@ -76,6 +81,10 @@ public sealed class StoreGeocoder(
                && PlaceNames.Normalize(place.Settlement) == PlaceNames.Normalize(settlement);
     }
 
+    /// <summary>Има ли улицата номер („Витоша 10“), а не само име („Ботевградско шосе“).</summary>
+    public static bool HasHouseNumber(string? street)
+        => street is not null && street.Any(char.IsDigit);
+
     /// <summary>Има ли поне една буква и не е ли уеб адрес.</summary>
     public static bool LooksLikeAddress(string text)
     {
@@ -88,8 +97,9 @@ public sealed class StoreGeocoder(
 
     private async Task<GeoOutcome> FallbackAsync(StoreGeoTask store, string settlement, CancellationToken ct)
     {
+        // Единственият обект на марката в OpenStreetMap е този обект само ако и КЗП има един обект на веригата тук.
         var brand = directory.BrandForChain(store.ChainName);
-        if (brand is null)
+        if (brand is null || store.ChainStoresHere != 1)
             return GeoOutcome.NotFound;
 
         // Районът на населеното място е неговият boundingbox от Nominatim.

@@ -21,7 +21,9 @@ public sealed class StoreRepository(AppDbContext db) : IStoreRepository
         => (from s in db.Stores.AsNoTracking()
             join c in db.Chains.AsNoTracking() on s.ChainId equals c.Id
             where s.Id == storeId
-            select new StoreGeoTask(s.Id, c.Name, s.KzpObjectName, s.Ekatte))
+            select new StoreGeoTask(
+                s.Id, c.Name, s.KzpObjectName, s.Ekatte,
+                db.Stores.Count(o => o.ChainId == s.ChainId && o.Ekatte == s.Ekatte)))
             .FirstOrDefaultAsync(ct);
 
     public async Task SetGeoResultAsync(int storeId, GeoStatus status, GeoPoint? location, CancellationToken ct)
