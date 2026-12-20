@@ -57,6 +57,25 @@ public class QuantityParserTests
     public void Parse_AgeRange_IsNotQuantity(string name, double quantity, UnitOfMeasure unit)
         => Assert.Equal(new ParsedQuantity((decimal)quantity, unit), QuantityParser.Parse(name));
 
+    [Theory]
+    [InlineData("ЕЛМЕКС ПАСТА 50МЛ ЗА ДЕЦА ДО 6Г", 0.05, UnitOfMeasure.L)]
+    [InlineData("ПЗ КОЛГЕЙТ ЗА ДЕЦА ОТ 6 ДО 9Г 50МЛ", 0.05, UnitOfMeasure.L)]
+    public void Parse_AgeUpTo_IsNotQuantity(string name, double quantity, UnitOfMeasure unit)
+        => Assert.Equal(new ParsedQuantity((decimal)quantity, unit), QuantityParser.Parse(name));
+
+    // Цената е за една бутилка: „х6бр“ е броят в кашона.
+    [Theory]
+    [InlineData("ВИНО Ч МЕЗЕК МЕРЛО 0.75л х6бр", 0.75, UnitOfMeasure.L)]
+    [InlineData("СОЛ ПЕРЛА 1кг х10бр", 1, UnitOfMeasure.Kg)]
+    [InlineData("ОЛИО КАРИНА 1л Х12бр", 1, UnitOfMeasure.L)]
+    [InlineData("ЗАХАР 1кг ПАКЕТ х10бр", 1, UnitOfMeasure.Kg)]
+    public void Parse_CaseCountAfterVolume_IsIgnored(string name, double quantity, UnitOfMeasure unit)
+        => Assert.Equal(new ParsedQuantity((decimal)quantity, unit), QuantityParser.Parse(name));
+
+    [Fact]
+    public void Parse_CountWithoutVolume_IsPieces()
+        => Assert.Equal(new ParsedQuantity(10m, UnitOfMeasure.Pc), QuantityParser.Parse("САЛФЕТКИ х10бр"));
+
     [Fact]
     public void Parse_AgeRangeOnly_IsNull()
         => Assert.Null(QuantityParser.Parse("ЧЗ КОЛГЕЙТ ЗА ДЕЦА 3-5Г"));
@@ -76,6 +95,9 @@ public class QuantityParserTests
     [InlineData("~0,500Г СВ.ФИЛЕ", 0.5, UnitOfMeasure.Kg)]
     [InlineData("ВИНО EXCENTRIC МАВРУД 075Л", 0.75, UnitOfMeasure.L)]        // пропусната запетая
     [InlineData("ПОМОРИЙСКА СПЕЦ. РАКИЯ 0700МЛ", 0.7, UnitOfMeasure.L)]
+    [InlineData("Бира Каменица 2.200мл.", 2.2, UnitOfMeasure.L)]              // точка за хиляди
+    [InlineData("Мериленд боб 1.060гр. бял", 1.06, UnitOfMeasure.Kg)]
+    [InlineData("Подправка 1,5 г", 0.0015, UnitOfMeasure.Kg)]                 // един знак след запетаята: грамове
     public void Parse_BelowOneGramOrMillilitre_IsKilogramOrLitre(string name, double quantity, UnitOfMeasure unit)
         => Assert.Equal(new ParsedQuantity((decimal)quantity, unit), QuantityParser.Parse(name));
 
@@ -95,7 +117,8 @@ public class QuantityParserTests
     [InlineData("")]
     [InlineData("Крем 5 години")]                              // „г“ е начало на дума
     [InlineData("Филм 100 лв")]
-    [InlineData("Чай гинкго")]                                 // „кг“ вътре в дума
+    [InlineData("Чай гинкго")]
+    [InlineData("РАКИЯ МАНАСТИРСКА СПЕЦИАЛНА ОТЛЕЖАЛА 6Г")]           // 6 години                                 // „кг“ вътре в дума
     [InlineData("Захар 0 г")]                                  // количество 0 би дало деление на нула
     [InlineData("Захар 99999999999999999999999999999999 г")]   // не се побира в decimal
     public void Parse_NoUsableQuantity_IsNull(string name)
