@@ -93,3 +93,18 @@ select { font: inherit; width: 100%; min-width: 0; min-height: 44px; padding: .6
   .basket-columns { grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); }
   .basket-map { height: 400px; }
 }
+
+/* FR-07, FR-25: сравнение на офертите и достъпна графика с резервна таблица. */
+.product-offers { grid-template-columns: minmax(0, 1fr); }
+.product-offers button { margin-top: .75rem; }
+.offer-price { font-size: 1.4rem; font-weight: 700; color: var(--green); margin-bottom: .6rem; }
+.price-chart { height: 320px; min-width: 0; position: relative; }
+.history-table { overflow-x: auto; margin-top: .75rem; }
+.history-table table { width: 100%; border-collapse: collapse; text-align: left; font-size: .9rem; }
+.history-table th, .history-table td { border-bottom: 1px solid var(--border); padding: .5rem; }
+details summary { cursor: pointer; font-weight: 600; }
+details > .basket-pair { margin: .75rem 0; }
+@media (min-width: 768px) {
+  .product-offers { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .price-chart { height: 380px; }
+}

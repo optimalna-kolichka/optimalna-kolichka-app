@@ -1,5 +1,213 @@
 {
+  "promoStart": "2026-12-16",
+  "p30": 2.2,
+  "delta": 0.1364,
+  "h": false,
+  "promoClass": "Real",
+  "inflatedPeriods": [],
+  "anomalies": [],
+  "isTestData": true,
   "points": [
+    {
+      "day": "2026-11-02",
+      "price": 2.2,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-11-03",
+      "price": 2.2,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-11-04",
+      "price": 2.2,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-11-05",
+      "price": 2.2,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-11-06",
+      "price": 2.2,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-11-07",
+      "price": 2.2,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-11-08",
+      "price": 2.2,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-11-09",
+      "price": 2.2,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-11-10",
+      "price": 2.2,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-11-11",
+      "price": 2.2,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-11-12",
+      "price": 2.2,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-11-13",
+      "price": 2.2,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-11-14",
+      "price": 2.2,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-11-15",
+      "price": 2.2,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-11-16",
+      "price": 2.2,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-11-17",
+      "price": 2.2,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-11-18",
+      "price": 2.2,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-11-19",
+      "price": 2.2,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-11-20",
+      "price": 2.2,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-11-21",
+      "price": 2.2,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-11-22",
+      "price": 2.2,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-11-23",
+      "price": 2.2,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-11-24",
+      "price": 2.2,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-11-25",
+      "price": 2.2,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-11-26",
+      "price": 2.2,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-11-27",
+      "price": 2.2,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-11-28",
+      "price": 2.2,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-11-29",
+      "price": 2.2,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-11-30",
+      "price": 2.2,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-12-01",
+      "price": 2.2,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-12-02",
+      "price": 2.2,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-12-03",
+      "price": 2.2,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-12-04",
+      "price": 2.2,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-12-07",
+      "price": 2.2,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-12-08",
+      "price": 2.2,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-12-09",
+      "price": 2.2,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-12-10",
+      "price": 2.2,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-12-11",
+      "price": 2.2,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-12-12",
+      "price": 2.2,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-12-13",
+      "price": 2.2,
+      "promoPrice": null
+    },
     {
       "day": "2026-12-14",
       "price": 2.2,
@@ -15,13 +223,5 @@
       "price": 2.2,
       "promoPrice": 1.9
     }
-  ],
-  "promoStart": "2026-12-16",
-  "p30": 2.2,
-  "delta": 0.1364,
-  "h": false,
-  "promoClass": "Real",
-  "inflatedPeriods": [],
-  "anomalies": [],
-  "isTestData": true
+  ]
 }

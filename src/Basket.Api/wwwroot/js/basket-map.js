@@ -4,7 +4,7 @@ import { messages as m } from './messages.bg.js';
 import { el } from './ui.js';
 
 let libraryPromise;
-function loadLeaflet() {
+export function loadLeaflet() {
   if (libraryPromise) return libraryPromise;
   libraryPromise = new Promise((resolve, reject) => {
     const css = document.createElement('link'), script = document.createElement('script');

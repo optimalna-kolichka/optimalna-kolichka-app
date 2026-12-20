@@ -15,6 +15,18 @@
         "unitPrice": 1.9,
         "promoClass": "Real",
         "isTestData": true
+      },
+      {
+        "chainProductId": 501,
+        "storeId": 103,
+        "chain": "Примерна верига А",
+        "lat": 42.701,
+        "lon": 23.335,
+        "price": 2.6,
+        "promoPrice": 2.08,
+        "unitPrice": 2.08,
+        "promoClass": "Inflated",
+        "isTestData": true
       }
     ]
   },
