@@ -62,7 +62,12 @@
   "fuelCost": 0.2,
   "totalCost": 6.2,
   "mode": "Car",
-  "bestSingleStore": null,
-  "savings": null,
+  "bestSingleStore": {
+    "id": 101,
+    "chain": "Примерна верига А",
+    "address": "Примерен обект 1, София",
+    "totalCost": 7.4
+  },
+  "savings": 1.2,
   "pricesDate": "2026-12-16"
 }

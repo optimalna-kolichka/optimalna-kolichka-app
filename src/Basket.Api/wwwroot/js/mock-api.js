@@ -31,6 +31,10 @@ export function mockRoute(method, url) {
       && url.searchParams.get('scenario') === 'conflict') return ['list-conflict.json', 409];
   if (method === 'POST' && url.pathname === '/api/basket/optimize'
       && url.searchParams.get('scenario') === 'unavailable') return ['basket-unavailable.json', 422];
+  if (method === 'POST' && url.pathname === '/api/basket/optimize') {
+    if (url.searchParams.get('scenario') === 'stores') return ['basket-store-limit.json', 422];
+    if (url.searchParams.get('scenario') === 'tour') return ['basket-tour-limit.json', 422];
+  }
   const route = routes.find(([m, pattern]) => m === method && pattern.test(url.pathname));
   return route ? [route[2], route[3] ?? 200] : null;
 }
@@ -89,7 +93,11 @@ export async function mockFetch(method, url, signal, body) {
   if (/^\/api\/lists(?:\/|$)/.test(url.pathname)) return mockLists(method, url, body, { ...session }, demoUsers, signal);
   const match = mockRoute(method, url);
   if (!match) return new Response(JSON.stringify({ errorCode: 'MOCK_UNAVAILABLE' }), { status: 501 });
-  const [file, status] = match;
+  let [file, status] = match;
+  if (method === 'POST' && url.pathname === '/api/basket/optimize' && status === 200) {
+    try { if (JSON.parse(body)?.mode === 'Walk') file = 'basket-walk.json'; }
+    catch { /* тестовата fixture остава стандартната */ }
+  }
   const response = await fetch(new URL(`../mock/${file}`, import.meta.url), { signal, cache: 'no-store' });
   if (!response.ok) return new Response(JSON.stringify({ errorCode: 'MOCK_UNAVAILABLE' }), { status: 501 });
   if (status === 204) return new Response(null, { status });

@@ -1,0 +1,5 @@
+{
+  "status": 422,
+  "errorCode": "TOUR_LIMIT_EXCEEDED",
+  "minMaxTourKm": 4.5
+}
