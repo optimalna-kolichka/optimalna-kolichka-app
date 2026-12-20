@@ -2,6 +2,7 @@
 using Basket.Domain.Interfaces;
 using Basket.Domain.Matching;
 using Basket.Domain.Optimization;
+using Basket.Domain.Promotions;
 using Basket.Domain.Snapshot;
 using Basket.Infrastructure.Data;
 using Basket.Infrastructure.ExternalClients;
@@ -15,6 +16,7 @@ using Basket.Infrastructure.Import;
 using Basket.Infrastructure.Optimization;
 using Basket.Infrastructure.Repositories;
 using Basket.Infrastructure.Snapshot;
+using Basket.Infrastructure.TestData;
 
 namespace Basket.Infrastructure;
 
@@ -87,6 +89,11 @@ public static class DependencyInjection
         services.AddSingleton<IBasketOptimizer, BasketOptimizer>();
         services.AddSingleton<IBasketDiagnostics, BasketDiagnostics>();
         services.AddScoped<ISettingsRepository, SettingsRepository>();
+
+        // Promotion check and price history (FR-21 to FR-25).
+        services.AddScoped<IPromoRepository, PromoRepository>();
+        services.AddScoped<IPromoAnalyzer, PromoAnalyzer>();
+        services.AddScoped<TestChainSeeder>();
         return services;
     }
 }

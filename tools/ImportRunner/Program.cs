@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Basket.Domain.Interfaces;
+using Basket.Domain.Models;
 using Basket.Infrastructure;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -34,3 +35,11 @@ var result = await importer.ImportDayAsync(day, CancellationToken.None);
 Console.WriteLine(JsonSerializer.Serialize(
     result,
     new JsonSerializerOptions { WriteIndented = true }));
+
+// Promotions of the imported day are assessed as after the daily import (FR-21 to FR-23).
+if (result.Status is ImportStatus.Success or ImportStatus.Incomplete)
+{
+    var assessed = await scope.ServiceProvider.GetRequiredService<IPromoAnalyzer>()
+        .AssessDayAsync(day, CancellationToken.None);
+    Console.WriteLine($"Assessed {assessed} promotions for {day:yyyy-MM-dd}.");
+}

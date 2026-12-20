@@ -142,6 +142,8 @@ export const messages = {
     DUPLICATE_ITEM: 'Продуктът вече е добавен.',
     CONFLICTING_ITEMS: 'Не може да добавяте конкретен продукт заедно с всеки негов еквивалент.',
     PRODUCT_NOT_FOUND: 'Продуктът не е намерен.',
+    INVALID_STORE: 'Изберете магазин.',
+    INVALID_DAYS: 'Периодът трябва да е от 7 до 120 дни.',
     INVALID_EQUIVALENT: 'Всеки еквивалент е допустим само в кг, л или бр.',
     INVALID_MEMBER_NAME: 'Въведете потребителско име.',
     INVALID_VERSION: 'Необходима е актуална версия на списъка.',

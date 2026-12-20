@@ -23,6 +23,7 @@ public sealed class ImportRetryService : IImportRetryService
     private readonly AppDbContext _db;
     private readonly IPriceImporter _importer;
     private readonly IProductMatcher _productMatcher;
+    private readonly IPromoAnalyzer _promoAnalyzer;
     private readonly PriceSnapshotCache _snapshotCache;
     private readonly ILogger<ImportRetryService> _logger;
 
@@ -30,12 +31,14 @@ public sealed class ImportRetryService : IImportRetryService
         AppDbContext db,
         IPriceImporter importer,
         IProductMatcher productMatcher,
+        IPromoAnalyzer promoAnalyzer,
         PriceSnapshotCache snapshotCache,
         ILogger<ImportRetryService> logger)
     {
         _db = db;
         _importer = importer;
         _productMatcher = productMatcher;
+        _promoAnalyzer = promoAnalyzer;
         _snapshotCache = snapshotCache;
         _logger = logger;
     }
@@ -168,6 +171,10 @@ public sealed class ImportRetryService : IImportRetryService
             return;
         }
 
+        // Promotions are assessed before the snapshot refresh, which reads their classes (architecture 4.1.4).
+        if (importCommitted)
+            await AssessPromotionsAsync(day, ct);
+
         // Snapshot refresh is deliberately outside the import retry block.
         if (importCommitted)
             await RefreshSnapshotAsync(day, importStartedAt, ct);
@@ -205,6 +212,33 @@ public sealed class ImportRetryService : IImportRetryService
             _logger.LogError(
                 ex,
                 "Snapshot refresh failed after committed import for {Day}.",
+                day);
+        }
+    }
+
+    private async Task AssessPromotionsAsync(
+        DateOnly day,
+        CancellationToken ct)
+    {
+        try
+        {
+            var count = await _promoAnalyzer.AssessDayAsync(day, ct);
+
+            _logger.LogInformation(
+                "Assessed {Count} promotions for {Day}.",
+                count, day);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            // An assessment failure must not invalidate an already committed import.
+            _logger.LogError(
+                ex,
+                "Promotion assessment failed after import for {Day}. " +
+                "The imported prices remain committed.",
                 day);
         }
     }
