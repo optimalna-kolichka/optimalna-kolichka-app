@@ -33,6 +33,22 @@ public class QuantityParserTests
     public void Parse_LatinUnits(string name, double quantity, UnitOfMeasure unit)
         => Assert.Equal(new ParsedQuantity((decimal)quantity, unit), QuantityParser.Parse(name));
 
+    // Стоките на тегло идват като „БАНАНИ КГ“: цената е за 1 кг.
+    [Theory]
+    [InlineData("БАНАНИ КГ")]
+    [InlineData("Банани кг.")]
+    [InlineData("БАНАНИ/КГ")]
+    [InlineData("Лимони на кг")]
+    [InlineData("КРЕНВИРШИ БОНИ/ КГ/")]
+    [InlineData("МАСЛИНИ ЧЕРНИ 240-280/КГ СТЕФАНИКА")]
+    [InlineData("Bananas kg")]
+    public void Parse_UnitWithoutNumber_IsOneKilogram(string name)
+        => Assert.Equal(new ParsedQuantity(1m, UnitOfMeasure.Kg), QuantityParser.Parse(name));
+
+    [Fact]
+    public void Parse_UnitWithoutNumber_NumberWins()
+        => Assert.Equal(new ParsedQuantity(0.4m, UnitOfMeasure.Kg), QuantityParser.Parse("Сирене кг 400 г"));
+
     [Fact]
     public void Parse_SeveralQuantities_TakesLast()
         => Assert.Equal(new ParsedQuantity(0.4m, UnitOfMeasure.Kg), QuantityParser.Parse("Салам 2 бр 400 г"));
@@ -42,6 +58,7 @@ public class QuantityParserTests
     [InlineData("")]
     [InlineData("Крем 5 години")]                              // „г“ е начало на дума
     [InlineData("Филм 100 лв")]
+    [InlineData("Чай гинкго")]                                 // „кг“ вътре в дума
     [InlineData("Захар 0 г")]                                  // количество 0 би дало деление на нула
     [InlineData("Захар 99999999999999999999999999999999 г")]   // не се побира в decimal
     public void Parse_NoUsableQuantity_IsNull(string name)

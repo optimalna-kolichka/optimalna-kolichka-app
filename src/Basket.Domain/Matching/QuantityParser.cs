@@ -14,6 +14,10 @@ public static partial class QuantityParser
     [GeneratedRegex(@"([0-9]+(?:[.,][0-9]+)?)\s*(кг|гр|г|мл|л|бр)(?![а-я])")]
     private static partial Regex Single();
 
+    // Стока на тегло („БАНАНИ КГ“): цената е за 1 кг. Пробва се последно, числото има предимство.
+    [GeneratedRegex(@"(?<![а-я])кг(?![а-я])")]
+    private static partial Regex PerKilogram();
+
     /// <summary>Количеството в кг, л или бр; null, когато не се разпознава.</summary>
     public static ParsedQuantity? Parse(string productName)
     {
@@ -22,9 +26,10 @@ public static partial class QuantityParser
         if (Pack().Matches(name).LastOrDefault() is { } pack)
             return InBaseUnit(pack.Groups[2].Value, pack.Groups[3].Value, pack.Groups[1].Value);
 
-        return Single().Matches(name).LastOrDefault() is { } single
-            ? InBaseUnit(single.Groups[1].Value, single.Groups[2].Value, "1")
-            : null;
+        if (Single().Matches(name).LastOrDefault() is { } single)
+            return InBaseUnit(single.Groups[1].Value, single.Groups[2].Value, "1");
+
+        return PerKilogram().IsMatch(name) ? new(1m, UnitOfMeasure.Kg) : null;
     }
 
     /// <summary>u = p / q в €/кг, €/л или €/бр; null при неразпознато количество.</summary>
