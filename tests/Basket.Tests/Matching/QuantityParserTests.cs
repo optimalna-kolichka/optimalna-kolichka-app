@@ -68,8 +68,13 @@ public class QuantityParserTests
     [InlineData("ВИНО Ч МЕЗЕК МЕРЛО 0.75л х6бр", 0.75, UnitOfMeasure.L)]
     [InlineData("СОЛ ПЕРЛА 1кг х10бр", 1, UnitOfMeasure.Kg)]
     [InlineData("ОЛИО КАРИНА 1л Х12бр", 1, UnitOfMeasure.L)]
+    [InlineData("ЗАХАР 1кг ПАКЕТ х10бр", 1, UnitOfMeasure.Kg)]
     public void Parse_CaseCountAfterVolume_IsIgnored(string name, double quantity, UnitOfMeasure unit)
         => Assert.Equal(new ParsedQuantity((decimal)quantity, unit), QuantityParser.Parse(name));
+
+    [Fact]
+    public void Parse_CountWithoutVolume_IsPieces()
+        => Assert.Equal(new ParsedQuantity(10m, UnitOfMeasure.Pc), QuantityParser.Parse("САЛФЕТКИ х10бр"));
 
     [Fact]
     public void Parse_AgeRangeOnly_IsNull()
@@ -112,7 +117,8 @@ public class QuantityParserTests
     [InlineData("")]
     [InlineData("Крем 5 години")]                              // „г“ е начало на дума
     [InlineData("Филм 100 лв")]
-    [InlineData("Чай гинкго")]                                 // „кг“ вътре в дума
+    [InlineData("Чай гинкго")]
+    [InlineData("РАКИЯ МАНАСТИРСКА СПЕЦИАЛНА ОТЛЕЖАЛА 6Г")]           // 6 години                                 // „кг“ вътре в дума
     [InlineData("Захар 0 г")]                                  // количество 0 би дало деление на нула
     [InlineData("Захар 99999999999999999999999999999999 г")]   // не се побира в decimal
     public void Parse_NoUsableQuantity_IsNull(string name)
