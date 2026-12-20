@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { catalogChoices, draftFromList, validateDraft, itemConflict, quantityValid, permissions, conflictCurrent, MAX_ITEMS } from '../../src/Basket.Api/wwwroot/js/list-editor.js';
+import { catalogChoices, shoppingCatalog, draftFromList, validateDraft, itemConflict, quantityValid, permissions, conflictCurrent, MAX_ITEMS } from '../../src/Basket.Api/wwwroot/js/list-editor.js';
 
 const products = JSON.parse(await readFile(new URL('../../src/Basket.Api/wwwroot/mock/products.json', import.meta.url), 'utf8'));
 const [milk, exactMilk] = catalogChoices(products[0]);
@@ -13,6 +13,20 @@ test('Каталог: различава еквивалент и конкрет�
   assert.equal(exactMilk.chainProductId, 501); assert.equal(exactMilk.canonicalId, null); assert.equal(exactMilk.unit, 'оп');
   assert.equal(catalogChoices({ ...products[0], unit: 'оп', offers: [...products[0].offers, ...products[0].offers] }).length, 1);
   assert.equal(catalogChoices({ ...products[0], unit: 'л ' }).length, 2);
+});
+test('Реален каталог за пазаруване: тестовите оферти остават само в историята', () => {
+  const testOnly = products[0];
+  const mixed = { ...products[1], offers: [
+    ...products[1].offers,
+    { ...products[1].offers[0], chainProductId: 900, isTestData: false },
+  ] };
+  const withoutOffers = { ...testOnly, productId: 999, offers: [] };
+  const filtered = shoppingCatalog([testOnly, mixed, withoutOffers]);
+  assert.equal(filtered.length, 1);
+  assert.equal(filtered[0].offers.length, 1);
+  assert.equal(catalogChoices(filtered[0])[1].chainProductId, 900);
+  assert.equal(shoppingCatalog([testOnly], true)[0].offers.length, 2);
+  assert.equal(testOnly.offers.length, 2);
 });
 test('Валидация на дубликати, изключващи се позиции, 20 позиции и количества', () => {
   assert.equal(itemConflict([milk], milk), 'DUPLICATE_ITEM');

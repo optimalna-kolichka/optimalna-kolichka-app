@@ -1,5 +1,6 @@
 // FR-06, FR-14, FR-19, FR-20: UI payload и представяне, без оптимизация в клиента.
 import { validateDraft } from './list-editor.js';
+import { productSearch } from './product-data.js';
 
 function numeric(value) { return ['number', 'string'].includes(typeof value) && String(value).trim() !== '' ? Number(value) : NaN; }
 function within(value, min, max) { return Number.isFinite(value) && value >= min && value <= max; }
@@ -7,6 +8,18 @@ function within(value, min, max) { return Number.isFinite(value) && value >= min
 export function originFrom(lat, lon) {
   lat = numeric(lat); lon = numeric(lon);
   return within(lat, -90, 90) && within(lon, -180, 180) ? { lat, lon } : null;
+}
+
+// Търсене в кошницата с незадължителен филтър по район.
+export function buildBasketProductSearch({ q, lat, lon, radiusKm }) {
+  if (String(lat ?? '').trim() === '' && String(lon ?? '').trim() === '') {
+    return productSearch({ q });
+  }
+  const origin = originFrom(lat, lon);
+  if (!origin) return { error: 'INVALID_ORIGIN' };
+  const radius = numeric(radiusKm);
+  if (!within(radius, .5, 20)) return { error: 'INVALID_RADIUS' };
+  return productSearch({ q, ...origin, radiusKm: radius });
 }
 
 export function buildOptimizeRequest(fields) {

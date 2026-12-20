@@ -64,7 +64,10 @@ async function show() {
   }
 }
 
+let refreshingHeader = false;
 async function refreshHeader() {
+  if (refreshingHeader) return;
+  refreshingHeader = true;
   const banner = document.getElementById('stale-banner');
   try {
     const status = await api('/api/status');
@@ -77,7 +80,7 @@ async function refreshHeader() {
   } catch (error) {
     banner.textContent = error.message;
     banner.hidden = false;
-  }
+  } finally { refreshingHeader = false; }
 }
 
 const auth = mountAuth(document.getElementById('auth'), current => {
@@ -96,6 +99,13 @@ async function start() {
   await refreshHeader();
 }
 void start();
+// След внос или връщане към прозореца банерът се опреснява без презареждане.
+if (!mockMode) {
+  setInterval(() => { if (!document.hidden) void refreshHeader(); }, 60000);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) void refreshHeader();
+  });
+}
 
 // Съществуващият service worker се запазва; при mock не го регистрираме.
 if (!mockMode && 'serviceWorker' in navigator) {
