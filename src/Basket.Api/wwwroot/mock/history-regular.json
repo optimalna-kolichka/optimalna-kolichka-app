@@ -1,0 +1,239 @@
+{
+  "promoStart": null,
+  "p30": null,
+  "delta": null,
+  "h": null,
+  "promoClass": null,
+  "inflatedPeriods": [],
+  "anomalies": [
+    "2026-12-06"
+  ],
+  "isTestData": true,
+  "points": [
+    {
+      "day": "2026-11-02",
+      "price": 1.1,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-11-03",
+      "price": 1.1,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-11-04",
+      "price": 1.1,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-11-05",
+      "price": 1.1,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-11-06",
+      "price": 1.1,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-11-07",
+      "price": 1.1,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-11-08",
+      "price": 1.1,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-11-09",
+      "price": 1.1,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-11-10",
+      "price": 1.1,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-11-11",
+      "price": 1.1,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-11-12",
+      "price": 1.1,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-11-13",
+      "price": 1.1,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-11-14",
+      "price": 1.1,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-11-15",
+      "price": 1.1,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-11-16",
+      "price": 1.1,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-11-17",
+      "price": 1.1,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-11-18",
+      "price": 1.1,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-11-19",
+      "price": 1.1,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-11-20",
+      "price": 1.1,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-11-21",
+      "price": 1.1,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-11-22",
+      "price": 1.1,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-11-23",
+      "price": 1.1,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-11-24",
+      "price": 1.1,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-11-25",
+      "price": 1.1,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-11-26",
+      "price": 1.1,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-11-27",
+      "price": 1.1,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-11-28",
+      "price": 1.1,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-11-29",
+      "price": 1.1,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-11-30",
+      "price": 1.1,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-12-01",
+      "price": 1.1,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-12-02",
+      "price": 1.1,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-12-03",
+      "price": 1.1,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-12-04",
+      "price": 1.1,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-12-05",
+      "price": 1.1,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-12-06",
+      "price": 1.5,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-12-07",
+      "price": 1.1,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-12-08",
+      "price": 1.1,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-12-09",
+      "price": 1.1,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-12-10",
+      "price": 1.1,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-12-11",
+      "price": 1.1,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-12-12",
+      "price": 1.1,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-12-13",
+      "price": 1.1,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-12-14",
+      "price": 1.1,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-12-15",
+      "price": 1.1,
+      "promoPrice": null
+    },
+    {
+      "day": "2026-12-16",
+      "price": 1.1,
+      "promoPrice": null
+    }
+  ]
+}

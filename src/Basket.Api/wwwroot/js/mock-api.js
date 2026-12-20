@@ -35,6 +35,10 @@ export function mockRoute(method, url) {
     if (url.searchParams.get('scenario') === 'stores') return ['basket-store-limit.json', 422];
     if (url.searchParams.get('scenario') === 'tour') return ['basket-tour-limit.json', 422];
   }
+  if (method === 'GET' && url.pathname === '/api/chain-products/501/history'
+      && url.searchParams.get('storeId') === '103') return ['history-inflated.json', 200];
+  if (method === 'GET' && url.pathname === '/api/chain-products/502/history'
+      && url.searchParams.get('storeId') === '102') return ['history-regular.json', 200];
   const route = routes.find(([m, pattern]) => m === method && pattern.test(url.pathname));
   return route ? [route[2], route[3] ?? 200] : null;
 }
@@ -101,5 +105,35 @@ export async function mockFetch(method, url, signal, body) {
   const response = await fetch(new URL(`../mock/${file}`, import.meta.url), { signal, cache: 'no-store' });
   if (!response.ok) return new Response(JSON.stringify({ errorCode: 'MOCK_UNAVAILABLE' }), { status: 501 });
   if (status === 204) return new Response(null, { status });
+  if (method === 'GET' && url.pathname === '/api/products') {
+    // Само демонстрационна група 1, не е справочник на КЗП.
+    const q = (url.searchParams.get('q') ?? '').trim().toLocaleLowerCase('bg-BG');
+    const category = url.searchParams.get('category');
+    const latText = url.searchParams.get('lat'), lonText = url.searchParams.get('lon');
+    const rad = Number(url.searchParams.get('radiusKm') ?? 5);
+    const radians = n => n * Math.PI / 180;
+    const distance = offer => {
+      const lat = Number(latText), lon = Number(lonText);
+      const a = Math.sin(radians(offer.lat - lat) / 2) ** 2 +
+        Math.cos(radians(lat)) * Math.cos(radians(offer.lat)) * Math.sin(radians(offer.lon - lon) / 2) ** 2;
+      return 6371 * 2 * Math.asin(Math.sqrt(Math.min(1, a)));
+    };
+    const products = (await response.json()).filter(p => (!category || category === '1') &&
+      p.name.toLocaleLowerCase('bg-BG').includes(q)).map(p => ({
+        ...p, offers: latText !== null && lonText !== null ? p.offers.filter(o => distance(o) <= rad) : p.offers,
+      })).filter(p => p.offers.length);
+    return json(products, status);
+  }
+  if (method === 'GET' && /^\/api\/chain-products\/\d+\/history$/.test(url.pathname)) {
+    const days = Number(url.searchParams.get('days') ?? 60);
+    if (!Number.isInteger(days) || days < 7 || days > 120) return error(400, 'INVALID_DAYS');
+    const data = await response.json();
+    const last = Date.parse(data.points.at(-1)?.day);
+    const cutoff = new Date(last - (days - 1) * 86400000).toISOString().slice(0, 10);
+    return json({ ...data, points: data.points.filter(p => p.day >= cutoff),
+      anomalies: data.anomalies.filter(day => day >= cutoff),
+      inflatedPeriods: data.inflatedPeriods.filter(p => p.to >= cutoff).map(p => ({ ...p, from: p.from < cutoff ? cutoff : p.from })),
+    }, status);
+  }
   return new Response(await response.text(), { status, headers: { 'Content-Type': 'application/json' } });
 }
