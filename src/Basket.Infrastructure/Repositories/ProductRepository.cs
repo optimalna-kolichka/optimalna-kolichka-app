@@ -30,6 +30,20 @@ public sealed class ProductRepository(AppDbContext db, IShoppingListRepository l
 
     public async Task SaveMatchesAsync(IReadOnlyList<MatchedGroup> groups, CancellationToken ct)
     {
+        try
+        {
+            await SaveAsync(groups, ct);
+        }
+        catch
+        {
+            // Отказаният запис остава в паметта и следващият SaveChangesAsync в същия обхват би го пратил наново.
+            db.ChangeTracker.Clear();
+            throw;
+        }
+    }
+
+    private async Task SaveAsync(IReadOnlyList<MatchedGroup> groups, CancellationToken ct)
+    {
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
 
         var added = groups.Where(g => g.CanonicalId is null).ToDictionary(g => g, g => new CanonicalProductEntity
@@ -54,7 +68,7 @@ public sealed class ProductRepository(AppDbContext db, IShoppingListRepository l
                 row.Brand = member.Brand;
                 row.Qty = member.Qty;
                 row.Unit = member.Unit is { } unit ? UnitText(unit) : null;
-                if (row.CanonicalId is { } previous)
+                if (row.CanonicalId is { } previous && previous != canonicalId)
                     moves.Add((previous, canonicalId));
                 row.CanonicalId = canonicalId;
             }
@@ -73,12 +87,21 @@ public sealed class ProductRepository(AppDbContext db, IShoppingListRepository l
 
         foreach (var from in moves.GroupBy(m => m.From, m => m.To))
         {
+            var targets = from.Distinct().ToArray();
             if (!await db.ChainProducts.AnyAsync(p => p.CanonicalId == from.Key, ct))
             {
-                await lists.RedirectCanonicalAsync(from.Key, from.First(), ct);
-                await db.CanonicalProducts.Where(c => c.Id == from.Key).ExecuteDeleteAsync(ct);
+                // „2 кг“ в списък не бива да стане „2 оп“: без общ продукт със същата единица празният остава за списъците.
+                var units = await db.CanonicalProducts.AsNoTracking()
+                    .Where(c => c.Id == from.Key || targets.Contains(c.Id))
+                    .ToDictionaryAsync(c => c.Id, c => c.Unit.TrimEnd(), ct); // char(2) допълва „л“ с интервал
+                var target = Array.Find(targets, t => units[t] == units[from.Key] || units[from.Key] == Pack);
+                if (target != 0) // номерата започват от 1
+                {
+                    await lists.RedirectCanonicalAsync(from.Key, target, ct);
+                    await db.CanonicalProducts.Where(c => c.Id == from.Key).ExecuteDeleteAsync(ct);
+                }
             }
-            foreach (var to in from.Distinct())
+            foreach (var to in targets)
                 await lists.RedirectCanonicalAsync(to, to, ct);
         }
 

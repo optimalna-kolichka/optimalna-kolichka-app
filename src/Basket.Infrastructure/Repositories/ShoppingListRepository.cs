@@ -1,4 +1,5 @@
 using Basket.Domain.Interfaces;
+using Basket.Domain.Lists;
 using Basket.Infrastructure.Data;
 using Microsoft.EntityFrameworkCore;
 
@@ -25,7 +26,9 @@ public sealed class ShoppingListRepository(AppDbContext db) : IShoppingListRepos
 
             var kept = equivalents.Find(i => i.CanonicalId == toId) ?? equivalents[0];
             // Опаковки без разпознато количество не могат да се превърнат в кг, л или бр и отпадат.
-            kept.Qty = equivalents.Sum(i => i.Qty) + products.Sum(i => i.Qty * (packQty[i.ChainProductId!.Value] ?? 0));
+            // Сборът може да надхвърли numeric(8,3) и да провали цялото съпоставяне, затова се спира на границата.
+            kept.Qty = Math.Min(ShoppingListService.MaxQuantity,
+                equivalents.Sum(i => i.Qty) + products.Sum(i => i.Qty * (packQty[i.ChainProductId!.Value] ?? 0)));
             kept.CanonicalId = toId;
             foreach (var item in equivalents.Concat(products).Where(i => i != kept))
                 list.Items.Remove(item);

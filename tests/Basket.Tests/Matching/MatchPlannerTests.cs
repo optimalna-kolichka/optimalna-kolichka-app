@@ -261,4 +261,54 @@ public class MatchPlannerTests
         => Assert.Empty(Plan(
             [Matched(1, 70, "абвгдежзлм"), Matched(2, 80, "абвгдежзлн"), New(3, "абвгдежзик")],
             new MatchReview(1, 3, 0.64m, MatchReviewStatus.Pending)).NewReviews);
+
+    // Веригата е сменила името или разпознаването е поправено: количеството се чете наново.
+    [Fact]
+    public void Matched_product_with_a_new_quantity_in_its_name_is_updated_in_its_group()
+    {
+        var plan = Plan([Matched(1, 70, "Сок Изи 0,9 л", 1), Matched(2, 70, "Сок Изи 1 л", 1)]);
+
+        var group = Assert.Single(plan.Groups);
+        Assert.Equal(70, group.CanonicalId);
+        Assert.Equal(0.9m, Assert.Single(group.NewMembers).Qty);
+        Assert.Equal(new MatchRunSummary(0, 0, 0, 0), plan.Summary);
+    }
+
+    [Fact]
+    public void Matched_product_that_no_longer_fits_its_group_is_matched_again()
+    {
+        var plan = Plan([Matched(1, 70, "Сок Изи 1 л", 1), Matched(2, 70, "Сок Изи 2 л", 1)]);
+
+        var group = Assert.Single(plan.Groups);
+        Assert.Null(group.CanonicalId);
+        Assert.Equal([2], MemberIds(group));
+    }
+
+    [Fact]
+    public void Same_barcode_does_not_join_a_group_with_a_rejected_partner()
+    {
+        var plan = Plan(
+            [Matched(1, 70, "Айран Верея 1 л", 1), Matched(2, 70, "Мляко Верея 1 л", 1, GtinA), New(3, "Мляко Верея 1 л", GtinA)],
+            new MatchReview(1, 3, 0.7m, MatchReviewStatus.Rejected));
+
+        Assert.Null(Assert.Single(plan.Groups).CanonicalId);
+    }
+
+    [Fact]
+    public void Confirmed_pair_stays_together_when_quantities_differ_by_more_than_10_percent()
+    {
+        var plan = Plan([Matched(1, 70, "Сок Изи 1 л", 1), New(2, "Сок Изи 1,5 л")],
+            new MatchReview(1, 2, 0.7m, MatchReviewStatus.Confirmed));
+
+        Assert.Equal(70, Assert.Single(plan.Groups).CanonicalId);
+    }
+
+    [Fact]
+    public void Confirmed_pair_with_different_units_is_not_merged()
+    {
+        var plan = Plan([Matched(1, 70, "Сок Изи 1 л", 1), New(2, "Сок Изи 1 кг")],
+            new MatchReview(1, 2, 0.7m, MatchReviewStatus.Confirmed));
+
+        Assert.Null(Assert.Single(plan.Groups).CanonicalId);
+    }
 }
