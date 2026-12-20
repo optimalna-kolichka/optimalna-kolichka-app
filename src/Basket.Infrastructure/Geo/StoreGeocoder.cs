@@ -46,7 +46,10 @@ public sealed class StoreGeocoder(
 
         try
         {
-            var place = await nominatim.SearchAsync($"{store.KzpObjectName}, {settlement}", GeocodeQueue.Background, ct);
+            // Адресите на КЗП носят кода и името на обекта („123 - Бургас/ул. Транспортна 21“); търси се само улицата.
+            var street = PlaceNames.StreetAddress(store.KzpObjectName) ?? store.KzpObjectName;
+            var place = await nominatim.SearchAsync(
+                $"{street}, {PlaceNames.WithoutPrefix(settlement)}", GeocodeQueue.Background, ct);
             if (place is not null && IsAcceptedForStore(place, settlement))
                 return GeoOutcome.Found(place.Location);
 
@@ -90,7 +93,7 @@ public sealed class StoreGeocoder(
             return GeoOutcome.NotFound;
 
         // Районът на населеното място е неговият boundingbox от Nominatim.
-        var town = await nominatim.SearchAsync(settlement, GeocodeQueue.Background, ct);
+        var town = await nominatim.SearchAsync(PlaceNames.WithoutPrefix(settlement), GeocodeQueue.Background, ct);
         if (town?.BoundingBox is not { } area
             || town.Settlement is null
             || PlaceNames.Normalize(town.Settlement) != PlaceNames.Normalize(settlement))

@@ -58,7 +58,7 @@ public class AddressResolverTests
     [Fact]
     public async Task ResolveAsync_AddsDefaultCity_AndAsksThePriorityQueue_ThenCaches()
     {
-        _nominatim.Setup(n => n.SearchAsync("бул. Витоша 10, София", GeocodeQueue.Priority, It.IsAny<CancellationToken>()))
+        _nominatim.Setup(n => n.SearchAsync("Витоша 10, София", GeocodeQueue.Priority, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new NominatimPlace(Vitosha, "10, бул. Витоша, София", "building", "yes", "building", "София", null));
 
         var hit = await Create().ResolveAsync("бул. Витоша 10", CancellationToken.None);
