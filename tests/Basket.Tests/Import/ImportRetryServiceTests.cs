@@ -49,7 +49,8 @@ public sealed class ImportRetryServiceTests : IAsyncLifetime
         AppDbContext db,
         Mock<IPriceImporter> importer,
         Mock<IProductMatcher>? matcher = null,
-        Mock<IPriceSnapshotSource>? snapshotSource = null)
+        Mock<IPriceSnapshotSource>? snapshotSource = null,
+        Mock<IPromoAnalyzer>? promoAnalyzer = null)
     {
         snapshotSource ??= new Mock<IPriceSnapshotSource>();
 
@@ -63,6 +64,7 @@ public sealed class ImportRetryServiceTests : IAsyncLifetime
             db,
             importer.Object,
             matcher?.Object ?? Mock.Of<IProductMatcher>(),
+            promoAnalyzer?.Object ?? Mock.Of<IPromoAnalyzer>(),
             snapshotCache,
             Mock.Of<ILogger<ImportRetryService>>());
     }
@@ -465,5 +467,94 @@ public sealed class ImportRetryServiceTests : IAsyncLifetime
                 It.IsAny<DateOnly>(),
                 It.IsAny<CancellationToken>()),
             Times.Never);
+    }
+
+    [Fact]
+    public async Task Successful_import_assesses_promotions_before_snapshot_refresh()
+    {
+        var day = new DateOnly(2026, 12, 15);
+        var steps = new List<string>();
+
+        var importer = new Mock<IPriceImporter>();
+        var snapshotSource = new Mock<IPriceSnapshotSource>();
+        var promoAnalyzer = new Mock<IPromoAnalyzer>();
+
+        importer
+            .Setup(x => x.ImportDayAsync(day, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(CreateResult(day, ImportStatus.Success));
+
+        promoAnalyzer
+            .Setup(x => x.AssessDayAsync(day, It.IsAny<CancellationToken>()))
+            .Callback(() => steps.Add("assess"))
+            .ReturnsAsync(3);
+
+        await using var db = CreateDbContext();
+
+        var service = CreateService(db, importer, snapshotSource: snapshotSource, promoAnalyzer: promoAnalyzer);
+
+        // CreateService sets up LoadAsync; this setup records when it runs.
+        snapshotSource
+            .Setup(x => x.LoadAsync(It.IsAny<CancellationToken>()))
+            .Callback(() => steps.Add("snapshot"))
+            .ReturnsAsync(PriceSnapshot.Empty);
+
+        await service.ExecuteAttemptAsync(day, CancellationToken.None);
+
+        Assert.Equal(["assess", "snapshot"], steps);
+    }
+
+    [Fact]
+    public async Task Failed_import_does_not_assess_promotions()
+    {
+        var day = new DateOnly(2026, 12, 15);
+
+        var importer = new Mock<IPriceImporter>();
+        var promoAnalyzer = new Mock<IPromoAnalyzer>();
+
+        importer
+            .Setup(x => x.ImportDayAsync(day, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(CreateResult(day, ImportStatus.Failed, "Import failed"));
+
+        await using var db = CreateDbContext();
+
+        var service = CreateService(db, importer, promoAnalyzer: promoAnalyzer);
+
+        await service.ExecuteAttemptAsync(day, CancellationToken.None);
+
+        promoAnalyzer.Verify(
+            x => x.AssessDayAsync(It.IsAny<DateOnly>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task Assessment_failure_keeps_the_import_and_runs_the_next_steps()
+    {
+        var day = new DateOnly(2026, 12, 15);
+
+        var importer = new Mock<IPriceImporter>();
+        var matcher = new Mock<IProductMatcher>();
+        var snapshotSource = new Mock<IPriceSnapshotSource>();
+        var promoAnalyzer = new Mock<IPromoAnalyzer>();
+
+        importer
+            .Setup(x => x.ImportDayAsync(day, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(CreateResult(day, ImportStatus.Success));
+
+        promoAnalyzer
+            .Setup(x => x.AssessDayAsync(day, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("boom"));
+
+        await using var db = CreateDbContext();
+
+        var service = CreateService(db, importer, matcher, snapshotSource, promoAnalyzer);
+
+        await service.ExecuteAttemptAsync(day, CancellationToken.None);
+
+        var run = await db.ImportRuns.SingleAsync(x => x.Day == day);
+        Assert.Equal(ImportStatus.Success, run.Status);
+        Assert.Null(run.NextAttemptAt);
+
+        snapshotSource.Verify(x => x.LoadAsync(It.IsAny<CancellationToken>()), Times.Once);
+        matcher.Verify(x => x.MatchNewProductsAsync(day, It.IsAny<CancellationToken>()), Times.Once);
     }
 }

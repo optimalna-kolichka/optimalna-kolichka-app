@@ -74,6 +74,15 @@ public interface IPromoRepository
     /// Null when the product or the store does not exist, or the store is not of the product's chain.
     /// </summary>
     Task<PriceHistorySource?> GetHistorySourceAsync(int chainProductId, int storeId, CancellationToken ct);
+
+    /// <summary>
+    /// The products and stores with a promotional price on <paramref name="day"/> whose chain was imported that day,
+    /// each with its intervals up to the day and the import days of its chain up to the day.
+    /// </summary>
+    Task<IReadOnlyList<PromoCandidate>> GetPromoCandidatesAsync(DateOnly day, CancellationToken ct);
+
+    /// <summary>Replaces the assessments of <paramref name="day"/> with these, in one transaction.</summary>
+    Task SaveAssessmentsAsync(DateOnly day, IReadOnlyList<StoredPromoAssessment> assessments, CancellationToken ct);
 }
 
 /// <summary>Обектите и кешът на адресите (т. 4.1.2, т. 5.1: Stores, GeocodeCache).</summary>

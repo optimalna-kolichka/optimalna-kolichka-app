@@ -61,3 +61,12 @@ public record PriceHistory(
     IReadOnlyList<DayRange> InflatedPeriods,
     IReadOnlyList<DateOnly> Anomalies,
     bool IsTestData);
+
+/// <summary>
+/// A product in a store with a promotional price on the assessed day (AssessDayAsync): the promotional price
+/// and the history to assess it on. Products of the same chain share the list of import days.
+/// </summary>
+public record PromoCandidate(int StoreId, int ChainProductId, decimal Promo, PriceHistorySource History);
+
+/// <summary>An assessment to save in PromoAssessments (key StoreId, ChainProductId, Day).</summary>
+public record StoredPromoAssessment(int StoreId, int ChainProductId, PromoAssessment Assessment);

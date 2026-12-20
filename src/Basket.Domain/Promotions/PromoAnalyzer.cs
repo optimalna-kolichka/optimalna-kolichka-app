@@ -6,9 +6,9 @@ namespace Basket.Domain.Promotions;
 /// <summary>
 /// Promotion check and unusual price jumps (FR-21 to FR-24; architecture 4.1.4, 5.2.4).
 /// <see cref="Assess"/> and <see cref="DetectAnomalies"/> are pure functions over the history
-/// of one product in one store; they do not touch the database.
+/// of one product in one store; only <see cref="AssessDayAsync"/> reads and writes through the repository.
 /// </summary>
-public class PromoAnalyzer : IPromoAnalyzer
+public class PromoAnalyzer(IPromoRepository? repository = null) : IPromoAnalyzer
 {
     /// <summary>Days before t₀ used for P30 (FR-21).</summary>
     public const int P30Days = 30;
@@ -110,9 +110,24 @@ public class PromoAnalyzer : IPromoAnalyzer
         return result;
     }
 
-    /// <summary>Assesses all promotions of a day and saves them; implemented together with the repository (#13).</summary>
-    public Task<int> AssessDayAsync(DateOnly day, CancellationToken ct)
-        => throw new NotSupportedException("AssessDayAsync needs IPromoRepository; it is not implemented yet.");
+    /// <summary>
+    /// Assesses all promotions of <paramref name="day"/> and saves them in PromoAssessments (architecture 4.1.4).
+    /// Runs once after each import; the assessments of the day are replaced. Returns the number saved.
+    /// </summary>
+    public async Task<int> AssessDayAsync(DateOnly day, CancellationToken ct)
+    {
+        if (repository is null)
+            throw new InvalidOperationException("AssessDayAsync needs an IPromoRepository.");
+
+        var candidates = await repository.GetPromoCandidatesAsync(day, ct);
+        var assessments = candidates
+            .Select(c => new StoredPromoAssessment(c.StoreId, c.ChainProductId,
+                Assess(PriceHistoryReport.ToDailyPrices(c.History), c.Promo, day)))
+            .ToList();
+
+        await repository.SaveAssessmentsAsync(day, assessments, ct);
+        return assessments.Count;
+    }
 
     /// <summary>
     /// The robust z-index of <paramref name="price"/> on <paramref name="day"/> against [day−30, day−1].
