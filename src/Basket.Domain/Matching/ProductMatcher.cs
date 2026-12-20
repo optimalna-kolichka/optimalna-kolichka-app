@@ -37,9 +37,10 @@ public sealed class ProductMatcher(
         if (groupA is null || groupB is null)
             return Refuse(review.Status, "Продуктите още не са съпоставени.");
 
-        (int Keep, int Remove)? merge = null;
         if (!confirm && groupA == groupB)
             return Refuse(review.Status, "Двата продукта вече са в един общ продукт.");
+
+        (int Keep, int Remove)? merge = null;
         if (confirm && groupA != groupB)
         {
             if (await MergeConflictAsync(members, ct) is { } reason)

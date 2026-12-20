@@ -46,9 +46,6 @@ public static partial class QuantityParser
         return PerKilogram().IsMatch(name) ? new(1m, UnitOfMeasure.Kg) : null;
     }
 
-    /// <summary>u = p / q в €/кг, €/л или €/бр; null при неразпознато количество.</summary>
-    public static decimal? UnitPrice(decimal price, ParsedQuantity? quantity) => price / quantity?.Quantity;
-
     private static ParsedQuantity? InBaseUnit(string amount, string unit, string count)
     {
         // „075Л“ е 0,75 л с пропусната запетая; „0700МЛ“ си е 700 мл.

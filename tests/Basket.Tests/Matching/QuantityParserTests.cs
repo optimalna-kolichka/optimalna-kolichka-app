@@ -117,18 +117,10 @@ public class QuantityParserTests
     [InlineData("")]
     [InlineData("Крем 5 години")]                              // „г“ е начало на дума
     [InlineData("Филм 100 лв")]
-    [InlineData("Чай гинкго")]
-    [InlineData("РАКИЯ МАНАСТИРСКА СПЕЦИАЛНА ОТЛЕЖАЛА 6Г")]           // 6 години                                 // „кг“ вътре в дума
+    [InlineData("Чай гинкго")]                                 // „кг“ вътре в дума
+    [InlineData("РАКИЯ МАНАСТИРСКА СПЕЦИАЛНА ОТЛЕЖАЛА 6Г")]     // 6 години
     [InlineData("Захар 0 г")]                                  // количество 0 би дало деление на нула
     [InlineData("Захар 99999999999999999999999999999999 г")]   // не се побира в decimal
     public void Parse_NoUsableQuantity_IsNull(string name)
         => Assert.Null(QuantityParser.Parse(name));
-
-    [Fact]
-    public void UnitPrice_IsPriceOverQuantity()
-        => Assert.Equal(4m, QuantityParser.UnitPrice(2m, new ParsedQuantity(0.5m, UnitOfMeasure.Kg)));
-
-    [Fact]
-    public void UnitPrice_UnknownQuantity_IsNull()
-        => Assert.Null(QuantityParser.UnitPrice(2m, null));
 }
