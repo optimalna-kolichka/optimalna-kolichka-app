@@ -49,6 +49,41 @@ public class QuantityParserTests
     public void Parse_UnitWithoutNumber_NumberWins()
         => Assert.Equal(new ParsedQuantity(0.4m, UnitOfMeasure.Kg), QuantityParser.Parse("Сирене кг 400 г"));
 
+    [Theory]
+    [InlineData("АКВАФРЕШ ПАСТА 50МЛ ДЕТСКА 3-8Г", 0.05, UnitOfMeasure.L)]
+    [InlineData("Colgate Total паста зъби 7-12 г. 50 мл", 0.05, UnitOfMeasure.L)]
+    [InlineData("МЛЯКО ФРИЗО 3 1-3Г 400ГР", 0.4, UnitOfMeasure.Kg)]
+    [InlineData("Спагети Barilla №3 - 500 г", 0.5, UnitOfMeasure.Kg)]      // не е възраст: 500 > 12
+    public void Parse_AgeRange_IsNotQuantity(string name, double quantity, UnitOfMeasure unit)
+        => Assert.Equal(new ParsedQuantity((decimal)quantity, unit), QuantityParser.Parse(name));
+
+    [Fact]
+    public void Parse_AgeRangeOnly_IsNull()
+        => Assert.Null(QuantityParser.Parse("ЧЗ КОЛГЕЙТ ЗА ДЕЦА 3-5Г"));
+
+    // Калибър на маслини или риба („201-260кг“) не е тегло на опаковка: стоката е на кг.
+    [Theory]
+    [InlineData("Черни маслини Услу,201-260кг")]
+    [InlineData("Маслини Каламата 201/260,13кг")]
+    [InlineData("РИБА СКУМРИЯ 400/600 КГ ЗАМР.")]
+    public void Parse_ImplausibleWeight_IsOneKilogram(string name)
+        => Assert.Equal(new ParsedQuantity(1m, UnitOfMeasure.Kg), QuantityParser.Parse(name));
+
+    // Веригите пишат килограми и литри с „гр“ и „мл“: „0.400ГР“, „0,75 МЛ“.
+    [Theory]
+    [InlineData("КРАВЕ СИРЕНЕ РАЛИЦА 0.400ГР ВАК", 0.4, UnitOfMeasure.Kg)]
+    [InlineData("ВИНО ШЕВАЛ МЕРЛО 0,75 МЛ", 0.75, UnitOfMeasure.L)]
+    [InlineData("~0,500Г СВ.ФИЛЕ", 0.5, UnitOfMeasure.Kg)]
+    public void Parse_BelowOneGramOrMillilitre_IsKilogramOrLitre(string name, double quantity, UnitOfMeasure unit)
+        => Assert.Equal(new ParsedQuantity((decimal)quantity, unit), QuantityParser.Parse(name));
+
+    [Theory]
+    [InlineData("ЧАЙ БИОСЕТ-МЕНТА 20*2Г", 0.04, UnitOfMeasure.Kg)]
+    [InlineData("САПУН ТЕО БЯЛ 5*70 Г**", 0.35, UnitOfMeasure.Kg)]
+    [InlineData("МАСЛИНИ ЧЕРНИ 231-260  *2КГ.**", 2, UnitOfMeasure.Kg)]   // „*“ след интервал е знак, не пакет
+    public void Parse_PackWithStar(string name, double quantity, UnitOfMeasure unit)
+        => Assert.Equal(new ParsedQuantity((decimal)quantity, unit), QuantityParser.Parse(name));
+
     [Fact]
     public void Parse_SeveralQuantities_TakesLast()
         => Assert.Equal(new ParsedQuantity(0.4m, UnitOfMeasure.Kg), QuantityParser.Parse("Салам 2 бр 400 г"));
