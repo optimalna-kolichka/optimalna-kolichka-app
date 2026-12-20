@@ -1,5 +1,6 @@
 using Basket.Domain.Interfaces;
 using Basket.Domain.Models;
+using Basket.Domain.Promotions;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
@@ -41,6 +42,19 @@ public class ProductsController(IProductRepository products) : ControllerBase
     // {id} = ChainProductId; ?storeId&days (60, от 7 до 120)
     // → { points, promoStart, p30, delta, h, promoClass, inflatedPeriods, anomalies, isTestData }; 404
     [HttpGet("/api/chain-products/{id:int}/history")]
-    public IActionResult History(int id, [FromQuery] int storeId, [FromQuery] int days = 60)
-        => StatusCode(StatusCodes.Status501NotImplemented);
+    public async Task<IActionResult> History(int id, [FromQuery] int? storeId, [FromServices] IPromoRepository promos,
+        [FromServices] IPromoAnalyzer analyzer, CancellationToken ct, [FromQuery] int days = PriceHistoryReport.DefaultDays)
+    {
+        if (storeId is null)
+            return Invalid("INVALID_STORE", "Изберете обект.");
+        if (days is < PriceHistoryReport.MinDays or > PriceHistoryReport.MaxDays)
+            return Invalid("INVALID_DAYS", "Периодът трябва да е от 7 до 120 дни.");
+
+        var source = await promos.GetHistorySourceAsync(id, storeId.Value, ct);
+        if (source is null)
+            return ApiProblems.Create(StatusCodes.Status404NotFound, "PRODUCT_NOT_FOUND",
+                "Продуктът или обектът не съществува.");
+
+        return Ok(PriceHistoryReport.Build(source, days, analyzer));
+    }
 }

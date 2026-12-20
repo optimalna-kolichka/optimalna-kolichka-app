@@ -111,6 +111,14 @@ await using (var scope = app.Services.CreateAsyncScope())
     }
 }
 
+// The labelled test chain for СЦ-4 and the promotion boundary cases, loaded once (т. 6; FR-21 до FR-25).
+if (app.Configuration.GetValue<bool>("TestData:SeedTestChain"))
+{
+    await using var scope = app.Services.CreateAsyncScope();
+    await scope.ServiceProvider.GetRequiredService<Basket.Infrastructure.TestData.TestChainSeeder>()
+        .SeedAsync(CancellationToken.None);
+}
+
 app.Run();
 
 public partial class Program; // за WebApplicationFactory в интеграционните тестове

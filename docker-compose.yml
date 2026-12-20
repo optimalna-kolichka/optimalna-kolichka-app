@@ -29,6 +29,8 @@ services:
       Https__CertPath: "/certs/laptop.pfx"
       Https__CertPassword: "${Https__CertPassword:-}"
       Admin__InitialPassword: "${Admin__InitialPassword:-}"
+      # Тестовата верига за СЦ-4 и граничните случаи на промоциите (т. 4.2 от спецификацията).
+      TestData__SeedTestChain: "true"
     volumes:
       - ./certs:/certs:ro
     depends_on:

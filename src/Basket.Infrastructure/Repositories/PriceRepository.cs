@@ -11,7 +11,10 @@ namespace Basket.Infrastructure.Repositories;
 public sealed class PriceRepository(AppDbContext db) : IPriceRepository
 {
     public Task<DateOnly?> GetLastImportedDayAsync(CancellationToken ct)
-        => db.ChainImportDays.AsNoTracking().MaxAsync(d => (DateOnly?)d.Day, ct);
+        => (from d in db.ChainImportDays.AsNoTracking()
+            join c in db.Chains.AsNoTracking() on d.ChainId equals c.Id
+            where !c.IsTest // the test chain is not in the snapshot (5.1)
+            select (DateOnly?)d.Day).MaxAsync(ct);
 
     public async Task<ImportStamp> GetImportStampAsync(CancellationToken ct)
     {

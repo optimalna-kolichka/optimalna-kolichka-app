@@ -1,4 +1,4 @@
-
+using Basket.Infrastructure.Data.Entities;
 using Basket.Infrastructure.Data;
 using Basket.Infrastructure.Import;
 using Microsoft.EntityFrameworkCore;
@@ -1241,5 +1241,78 @@ public sealed class PriceImportStageIntegrationTests : IAsyncLifetime
         await transaction.RollbackAsync();
     }
 
+
+    public async Task Import_leaves_test_chains_alone()
+    {
+        // Test chains are not in the KZP archive (architecture 4.1.1, 5.1): a real import must not report them
+        // as missing, must not close or delete their intervals and must keep their import days.
+        var day = new DateOnly(2026, 12, 14);
+        int recentProduct, recentStore, oldProduct, recentChainId;
+
+        await using (var db = CreateDbContext())
+        {
+            ChainEntity recent = new() { Name = "Тестова верига_999999999", IsTest = true },
+                old = new() { Name = "Стара тестова_999999998", IsTest = true };
+            db.AddRange(recent, old);
+            await db.SaveChangesAsync();
+            StoreEntity recentStoreEntity = new() { ChainId = recent.Id, KzpObjectName = "Т", Address = "", Ekatte = "68134" },
+                oldStore = new() { ChainId = old.Id, KzpObjectName = "Т", Address = "", Ekatte = "68134" };
+            ChainProductEntity recentProductEntity = new() { ChainId = recent.Id, Code = "T1", Name = "Т", Category = 1 },
+                oldProductEntity = new() { ChainId = old.Id, Code = "T2", Name = "Т", Category = 1 };
+            db.AddRange(recentStoreEntity, oldStore, recentProductEntity, oldProductEntity);
+            await db.SaveChangesAsync();
+
+            db.PriceIntervals.AddRange(
+                new() { StoreId = recentStoreEntity.Id, ChainProductId = recentProductEntity.Id, FromDay = day.AddDays(-10), ToDay = day.AddDays(-1), Retail = 2.00m },
+                new() { StoreId = recentStoreEntity.Id, ChainProductId = recentProductEntity.Id, FromDay = day, Retail = 2.60m, Promo = 2.08m },
+                new() { StoreId = oldStore.Id, ChainProductId = oldProductEntity.Id, FromDay = day.AddDays(-30), Retail = 3.00m });
+            for (var d = day.AddDays(-10); d <= day; d = d.AddDays(1))
+                db.ChainImportDays.Add(new ChainImportDayEntity { ChainId = recent.Id, Day = d, Rows = 1 });
+            db.ChainImportDays.Add(new ChainImportDayEntity { ChainId = old.Id, Day = day.AddDays(-30), Rows = 1 });
+            await db.SaveChangesAsync();
+            (recentProduct, recentStore, oldProduct, recentChainId) =
+                (recentProductEntity.Id, recentStoreEntity.Id, oldProductEntity.Id, recent.Id);
+        }
+
+        ImportCompleteness completeness;
+        ImportResult result;
+        await using (var connection = await OpenConnectionAsync())
+        await using (var transaction = await connection.BeginTransactionAsync())
+        {
+            var ids = await SeedBaseDataAsync(connection, transaction);
+            // The real chain was imported the day before, so a complete archive is expected.
+            await using (var presence = new NpgsqlCommand(
+                """INSERT INTO "ChainImportDays" ("ChainId", "Day", "Rows") VALUES (@chain, DATE '2026-12-13', 1);""",
+                connection, transaction))
+            {
+                presence.Parameters.AddWithValue("chain", ids.ChainId);
+                await presence.ExecuteNonQueryAsync();
+            }
+            var stage = new PriceImportStage();
+            await CreateStageWithRowAsync(stage, connection, transaction, retail: 12m);
+
+            completeness = await stage.CheckCompletenessAsync(day, connection, transaction, CancellationToken.None);
+            await stage.PrepareReimportDayAsync(day, connection, transaction, CancellationToken.None);
+            await stage.MergeEntitiesAsync(connection, transaction, CancellationToken.None);
+            await stage.MergePricesAsync(day, ImportStatus.Success, connection, transaction, CancellationToken.None);
+            result = await stage.RecordDailyImportAsync(day, 1, new Dictionary<string, int>(), connection, transaction,
+                CancellationToken.None);
+            await transaction.CommitAsync();
+        }
+
+        Assert.True(completeness.IsComplete);
+        Assert.Equal(1, result.Chains);
+
+        await using var verify = CreateDbContext();
+        var recentIntervals = await verify.PriceIntervals.AsNoTracking()
+            .Where(i => i.StoreId == recentStore && i.ChainProductId == recentProduct)
+            .OrderBy(i => i.FromDay).Select(i => new { i.FromDay, i.ToDay, i.Promo }).ToListAsync();
+        Assert.Equal(2, recentIntervals.Count);
+        Assert.Equal(day.AddDays(-1), recentIntervals[0].ToDay);
+        Assert.Equal((day, (DateOnly?)null, (decimal?)2.08m), (recentIntervals[1].FromDay, recentIntervals[1].ToDay, recentIntervals[1].Promo));
+
+        Assert.Null((await verify.PriceIntervals.AsNoTracking().SingleAsync(i => i.ChainProductId == oldProduct)).ToDay);
+        Assert.True(await verify.ChainImportDays.AnyAsync(d => d.ChainId == recentChainId && d.Day == day));
+    }
 
 }
