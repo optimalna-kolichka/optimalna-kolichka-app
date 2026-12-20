@@ -195,11 +195,10 @@ public sealed class PriceImportStage
         var missingChains = reader.GetInt32(3);
         var recentChains = reader.GetInt32(4);
         var missingStores = reader.GetInt32(5);
-
         var isComplete =
      chains > 0 &&
      missingChains == 0 &&
-     recentChains > 0 &&
+     missingStores == 0 &&
      stores > 0;
         return new ImportCompleteness(
             chains,
