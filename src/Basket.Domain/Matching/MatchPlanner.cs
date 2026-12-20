@@ -12,9 +12,7 @@ public static class MatchPlanner
         IReadOnlyDictionary<int, short> groupCategories)
     {
         var known = reviews.ToDictionary(r => (r.ProductAId, r.ProductBId), r => r.Status);
-        var rejected = reviews.Where(r => r.Status == MatchReviewStatus.Rejected)
-            .SelectMany(r => new[] { (Id: r.ProductAId, Other: r.ProductBId), (Id: r.ProductBId, Other: r.ProductAId) })
-            .ToLookup(x => x.Id, x => x.Other);
+        var rejected = Partners(reviews, MatchReviewStatus.Rejected);
 
         var groups = new Dictionary<int, Group>();
         var byGtin = new Dictionary<string, Group>();
@@ -133,9 +131,7 @@ public static class MatchPlanner
         IReadOnlyList<ChainProduct> products, IReadOnlyList<MatchReview> reviews,
         IReadOnlyDictionary<int, short> groupCategories)
     {
-        var confirmed = reviews.Where(r => r.Status == MatchReviewStatus.Confirmed)
-            .SelectMany(r => new[] { (Id: r.ProductAId, Other: r.ProductBId), (Id: r.ProductBId, Other: r.ProductAId) })
-            .ToLookup(x => x.Id, x => x.Other);
+        var confirmed = Partners(reviews, MatchReviewStatus.Confirmed);
 
         var changed = new HashSet<int>();
         foreach (var group in products.Where(p => p.CanonicalId is not null).GroupBy(p => p.CanonicalId!.Value))
@@ -160,6 +156,12 @@ public static class MatchPlanner
         }
         return changed;
     }
+
+    /// <summary>За всеки продукт: другите продукти от двойките с това решение.</summary>
+    private static ILookup<int, int> Partners(IReadOnlyList<MatchReview> reviews, MatchReviewStatus status)
+        => reviews.Where(r => r.Status == status)
+            .SelectMany(r => new[] { (Id: r.ProductAId, Other: r.ProductBId), (Id: r.ProductBId, Other: r.ProductAId) })
+            .ToLookup(x => x.Id, x => x.Other);
 
     private sealed record Entry(ChainProduct Product, string Norm, string[] Words, Group Group);
 

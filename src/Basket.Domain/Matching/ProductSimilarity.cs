@@ -20,7 +20,7 @@ public static class ProductSimilarity
         if (a.Gtin is not null && b.Gtin is not null)
             return a.Gtin == b.Gtin ? MatchDecision.Merge : MatchDecision.Distinct;
 
-        if (a.Category != b.Category || (BothQuantitiesKnown(a, b) && !QuantitiesMatch(a, b)))
+        if (a.Category != b.Category || (a.Qty is not null && b.Qty is not null && !QuantitiesMatch(a, b)))
             return MatchDecision.Distinct;
 
         return Sim(a, b) switch
@@ -78,8 +78,6 @@ public static class ProductSimilarity
         // Две имена само от служебни думи не са доказателство за еднакъв продукт.
         return length == 0 ? 0 : 1 - (decimal)Levenshtein(a, b) / length;
     }
-
-    private static bool BothQuantitiesKnown(ChainProduct a, ChainProduct b) => a.Qty is not null && b.Qty is not null;
 
     internal static bool QuantitiesMatch(ChainProduct a, ChainProduct b)
         => a.Qty is { } qa && b.Qty is { } qb && a.Unit == b.Unit
