@@ -1,0 +1,5 @@
+{
+  "status": 422,
+  "errorCode": "STORE_LIMIT_EXCEEDED",
+  "minStores": 3
+}
