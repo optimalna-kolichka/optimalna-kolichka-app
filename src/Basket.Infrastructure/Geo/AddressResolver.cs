@@ -38,7 +38,7 @@ public sealed class AddressResolver(
             return cached.Location is { } location ? new AddressHit(location, query.Trim()) : null;
 
         var search = directory.HasSettlement(query) ? query.Trim() : $"{query.Trim()}, {settings.DefaultCity}";
-        var result = await nominatim.SearchAsync(search, GeocodeQueue.Priority, ct);
+        var result = await nominatim.SearchAsync(PlaceNames.ForNominatim(search), GeocodeQueue.Priority, ct);
 
         // Пазим и „ненамерен“, за да не питаме Nominatim пак за същото в следващите 30 дни.
         await repository.CacheAddressAsync(key, result?.Location, now, ct);

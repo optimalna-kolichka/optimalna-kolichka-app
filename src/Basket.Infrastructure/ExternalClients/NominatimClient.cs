@@ -64,7 +64,9 @@ public sealed class NominatimClient(HttpClient http, NominatimGate gate) : INomi
         string? settlement = null;
         if (first.TryGetProperty("address", out var address))
         {
-            foreach (var key in new[] { "city", "town", "village", "hamlet" })
+            // В Пловдив OSM няма „city“: градът е само в state_district (областта със същото име).
+            // Към него се стига, само ако няма град, село или махала.
+            foreach (var key in new[] { "city", "town", "village", "hamlet", "state_district" })
             {
                 if (address.TryGetProperty(key, out var value) && value.GetString() is { Length: > 0 } name)
                 {

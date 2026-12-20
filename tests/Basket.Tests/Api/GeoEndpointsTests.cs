@@ -26,7 +26,7 @@ public class GeoEndpointsTests
     [Fact]
     public async Task Geocode_ReturnsCoordinatesAndDisplayName()
     {
-        _nominatim.Setup(n => n.SearchAsync("бул. Витоша 10, София", GeocodeQueue.Priority, It.IsAny<CancellationToken>()))
+        _nominatim.Setup(n => n.SearchAsync("Витоша 10, София", GeocodeQueue.Priority, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new NominatimPlace(Center, "бул. Витоша 10, София", "building", "yes", "building", "София", null));
 
         var result = await new GeoController().Geocode("бул. Витоша 10, София", Resolver(), CancellationToken.None);

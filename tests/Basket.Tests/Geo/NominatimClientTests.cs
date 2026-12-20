@@ -91,6 +91,30 @@ public class NominatimClientTests
     }
 
     [Fact]
+    public void Parse_TakesStateDistrict_ForPlovdiv_WhereOsmHasNoCity()
+    {
+        // Истински отговор за „Черешово топче 2, Пловдив“ (Billa 326): градът е само в state_district.
+        using var json = System.Text.Json.JsonDocument.Parse("""
+            [{ "lat": "42.162", "lon": "24.75", "display_name": "x", "category": "shop", "type": "supermarket",
+               "addresstype": "shop", "address": { "shop": "Billa", "house_number": "2", "road": "Черешово топче",
+               "suburb": "Филипово", "county": "Район Северен", "state_district": "Пловдив", "state": "Пловдив" } }]
+            """);
+
+        Assert.Equal("Пловдив", NominatimClient.Parse(json.RootElement)!.Settlement);
+    }
+
+    [Fact]
+    public void Parse_PrefersTheVillage_OverTheStateDistrict()
+    {
+        using var json = System.Text.Json.JsonDocument.Parse("""
+            [{ "lat": "42.1", "lon": "24.7", "display_name": "x", "category": "shop", "type": "supermarket",
+               "addresstype": "shop", "address": { "village": "Труд", "state_district": "Пловдив" } }]
+            """);
+
+        Assert.Equal("Труд", NominatimClient.Parse(json.RootElement)!.Settlement);
+    }
+
+    [Fact]
     public async Task SearchAsync_Throws_WhenResponseIsNotJson()
     {
         var (client, _) = Create(HttpStatusCode.OK, "<html>Bad gateway</html>");

@@ -28,11 +28,11 @@ public class StoreGeocoderTests
         => new(Shop, "x", category, type, addressType, settlement, box);
 
     private void AddressReturns(NominatimPlace? place)
-        => _nominatim.Setup(n => n.SearchAsync("бул. Витоша 10, гр. София", GeocodeQueue.Background, It.IsAny<CancellationToken>()))
+        => _nominatim.Setup(n => n.SearchAsync("Витоша 10, София", GeocodeQueue.Background, It.IsAny<CancellationToken>()))
             .ReturnsAsync(place);
 
     private void TownReturns(NominatimPlace? place)
-        => _nominatim.Setup(n => n.SearchAsync("гр. София", GeocodeQueue.Background, It.IsAny<CancellationToken>()))
+        => _nominatim.Setup(n => n.SearchAsync("София", GeocodeQueue.Background, It.IsAny<CancellationToken>()))
             .ReturnsAsync(place);
 
     [Fact]
